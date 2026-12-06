@@ -1,6 +1,8 @@
 """Finding a song's lyrics in web pages, by matching them to a transcript."""
 
-from unittest.mock import MagicMock, Mock, patch
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -216,32 +218,61 @@ def _resolves_to(address):
     )
 
 
-def _response(**fields):
-    response = MagicMock(
-        is_redirect=False,
-        status_code=200,
-        headers={"Content-Type": "text/html"},
-        encoding="utf-8",
-    )
-    response.configure_mock(**fields)
-    response.__enter__.return_value = response
-    response.__exit__.return_value = False
-    return response
+@pytest.fixture
+def site():
+    """A web server on this machine; returns its address and what it was asked."""
+    asked = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            status, headers, body = PAGES[self.path]
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            try:
+                for chunk in body:
+                    self.wfile.write(chunk)
+            except OSError:
+                asked.append("hung up")
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}", asked
+    server.shutdown()
+    server.server_close()
 
 
-def _fetch(response):
+HTML = {"Content-Type": "text/html; charset=utf-8"}
+PAGES = {
+    "/page": (200, HTML, [b"<p>hi</p>"]),
+    "/pdf": (200, {"Content-Type": "application/pdf"}, [b"hi"]),
+    "/refused": (403, HTML, [b"no"]),
+    "/huge": (200, HTML, [b"x" * 65536] * 64),
+    "/moved": (302, {"Location": "/page"}, [b"x" * 65536] * 1000),
+    "/loop": (302, {"Location": "/loop"}, []),
+}
+
+
+@pytest.fixture
+def local_allowed():
+    """Let fetch_page reach the test server, which is on a private address."""
     with (
-        _resolves_to(PUBLIC_ADDRESS),
-        patch.object(web.requests.Session, "get", return_value=response),
+        patch.object(web, "_is_public_url", return_value=True),
+        patch.object(web, "_is_public_address", return_value=True),
     ):
-        return web.fetch_page("https://www.band.example/x")
+        yield
 
 
 @pytest.mark.parametrize(
     "address", ["127.0.0.1", "192.168.1.10", "172.30.250.10", "169.254.169.254", "::1"]
 )
 def test_private_addresses_are_never_fetched(address):
-    with _resolves_to(address), patch.object(web.requests.Session, "get") as get:
+    with _resolves_to(address), patch.object(web.urllib3.PoolManager, "request") as get:
         assert web.fetch_page("http://somewhere.example/") is None
     get.assert_not_called()
 
@@ -254,37 +285,45 @@ def test_only_ordinary_web_addresses(url):
         assert not web._is_public_url(url)
 
 
-def test_a_redirect_to_a_private_address_is_not_followed():
-    def resolve(host, *_args, **_kwargs):
-        address = PUBLIC_ADDRESS if host == "band.example" else "127.0.0.1"
-        return [(2, 1, 6, "", (address, 0))]
+def test_a_name_that_turns_private_when_connecting_gets_nothing_sent(site):
+    address, asked = site
+    with patch.object(web, "_is_public_url", return_value=True):
+        assert web.fetch_page(f"{address}/page") is None
+    assert asked == []
 
-    redirect = _response(is_redirect=True, headers={"Location": "http://inside/"})
+
+def test_the_host_checked_is_the_host_connected_to():
+    # Python's own parser reads this as public.example, the request as 127.0.0.1.
+    with patch.object(web.socket, "getaddrinfo") as lookup:
+        lookup.return_value = [(2, 1, 6, "", ("127.0.0.1", 0))]
+        assert not web._is_public_url("http://127.0.0.1\\@public.example/")
+    assert all(call.args[0] == "127.0.0.1" for call in lookup.call_args_list)
+
+
+def test_a_redirect_is_checked_before_its_followed(site):
+    address, asked = site
     with (
-        patch.object(web.socket, "getaddrinfo", side_effect=resolve),
-        patch.object(web.requests.Session, "get", return_value=redirect) as get,
+        patch.object(web, "_is_public_url", side_effect=[True, False]) as check,
+        patch.object(web, "_is_public_address", return_value=True),
     ):
-        assert web.fetch_page("https://band.example/") is None
-    assert get.call_count == 1
+        assert web.fetch_page(f"{address}/moved") is None
+    assert check.call_args.args == (f"{address}/page",)
+    assert "/page" not in asked
 
 
-def test_a_fetched_page_keeps_its_site_name():
-    response = _response()
-    response.iter_content.return_value = [b"<p>hi</p>"]
-    page = _fetch(response)
-    assert page == web.Page("band.example", b"<p>hi</p>")
+def test_a_redirect_is_followed_without_reading_its_body(site, local_allowed):
+    address, asked = site
+    page = web.fetch_page(f"{address}/moved")
+    assert page == web.Page("127.0.0.1", b"<p>hi</p>", "utf-8")
+    assert asked[0] == "/moved"
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [{"headers": {"Content-Type": "application/pdf"}}, {"status_code": 403}],
-    ids=["not html", "refused"],
-)
-def test_other_files_and_refusals_are_dropped(fields):
-    assert _fetch(_response(**fields)) is None
+def test_redirects_stop(site, local_allowed):
+    address, asked = site
+    assert web.fetch_page(f"{address}/loop") is None
+    assert len(asked) == web.MAX_REDIRECTS + 1
 
 
-def test_a_page_over_the_size_limit_is_dropped():
-    response = _response()
-    response.iter_content.return_value = [b"x" * (web.MAX_PAGE_BYTES + 1)]
-    assert _fetch(response) is None
+@pytest.mark.parametrize("path", ["/pdf", "/refused", "/huge"])
+def test_other_files_refusals_and_huge_pages_are_dropped(site, local_allowed, path):
+    assert web.fetch_page(site[0] + path) is None

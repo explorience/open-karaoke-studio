@@ -24,7 +24,11 @@ from time import perf_counter, sleep
 from typing import Any, Collection, Optional, Sequence
 from urllib.parse import urljoin, urlsplit
 
+import certifi
 import requests
+import urllib3
+import urllib3.connection
+import urllib3.util
 from bs4 import BeautifulSoup
 from bs4.element import NavigableString, PreformattedString, Tag
 
@@ -235,64 +239,124 @@ def search_pages(song: SongSearch) -> list[str]:
 # --- fetching ---------------------------------------------------------------
 
 
+def _is_public_address(address: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return ip.is_global and not ip.is_multicast
+
+
+class _PrivateAddressError(urllib3.exceptions.HTTPError):
+    """A web page's host led to this machine or its networks."""
+
+
+def _check_peer(sock: socket.socket) -> socket.socket:
+    """Refuse a connection to a private address before anything is sent on it.
+
+    The name is looked up again when connecting, so checking it beforehand
+    isn't enough: it can answer differently the second time.
+    """
+    try:
+        public = _is_public_address(sock.getpeername()[0])
+    except OSError:
+        public = False
+    if not public:
+        sock.close()
+        raise _PrivateAddressError("not a public address")
+    return sock
+
+
+class _PublicHTTPConnection(urllib3.connection.HTTPConnection):
+    def _new_conn(self) -> socket.socket:
+        return _check_peer(super()._new_conn())
+
+
+class _PublicHTTPSConnection(urllib3.connection.HTTPSConnection):
+    def _new_conn(self) -> socket.socket:
+        return _check_peer(super()._new_conn())
+
+
+class _PublicHTTPPool(urllib3.HTTPConnectionPool):
+    ConnectionCls = _PublicHTTPConnection  # type: ignore[assignment]
+
+
+class _PublicHTTPSPool(urllib3.HTTPSConnectionPool):
+    ConnectionCls = _PublicHTTPSConnection  # type: ignore[assignment]
+
+
+def _public_http() -> urllib3.PoolManager:
+    """urllib3 itself, not requests: requests reads a redirect's whole body,
+    and uses proxies and .netrc logins from the environment."""
+    http = urllib3.PoolManager(
+        cert_reqs="CERT_REQUIRED",
+        ca_certs=certifi.where(),
+        headers={"User-Agent": USER_AGENT},
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        retries=False,
+    )
+    http.pool_classes_by_scheme = {"http": _PublicHTTPPool, "https": _PublicHTTPSPool}
+    return http
+
+
 def _is_public_url(url: str) -> bool:
     """An ordinary web address outside this machine and its networks."""
     try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
+        # The parser the request uses, so both see the same host.
+        parts = urllib3.util.parse_url(url)
+    except urllib3.exceptions.HTTPError:
         return False
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    if parts.scheme not in ("http", "https") or not parts.host:
         return False
-    if port not in (None, 80, 443):
+    if parts.port not in (None, 80, 443):
         return False
     try:
-        found = socket.getaddrinfo(parts.hostname, None, type=socket.SOCK_STREAM)
-        addresses = [ipaddress.ip_address(entry[4][0]) for entry in found]
+        found = socket.getaddrinfo(
+            parts.host.strip("[]"), None, type=socket.SOCK_STREAM
+        )
     except (OSError, ValueError):
         return False
-    return bool(addresses) and all(
-        address.is_global and not address.is_multicast for address in addresses
-    )
+    return bool(found) and all(_is_public_address(str(e[4][0])) for e in found)
 
 
 def fetch_page(url: str) -> Optional[Page]:
     """The page's HTML, or None when it's refused, too big, too slow or not HTML."""
     deadline = perf_counter() + FETCH_TIMEOUT_SECONDS
-    with requests.Session() as http:
-        # No proxy or .netrc login from the environment for strangers' sites.
-        http.trust_env = False
-        http.headers["User-Agent"] = USER_AGENT
+    with _public_http() as http:
         for _ in range(MAX_REDIRECTS + 1):
-            if not _is_public_url(url):
+            if perf_counter() > deadline or not _is_public_url(url):
                 return None
             try:
-                with http.get(
-                    url,
-                    timeout=REQUEST_TIMEOUT_SECONDS,
-                    allow_redirects=False,
-                    stream=True,
-                ) as response:
-                    if response.is_redirect:
-                        url = urljoin(url, response.headers["Location"])
-                        continue
-                    content_type = response.headers.get("Content-Type", "").lower()
-                    if response.status_code != 200 or "html" not in content_type:
-                        return None
-                    body = bytearray()
-                    for chunk in response.iter_content(65536):
-                        body.extend(chunk)
-                        if len(body) > MAX_PAGE_BYTES or perf_counter() > deadline:
-                            return None
-                    return Page(
-                        site=(urlsplit(url).hostname or "").removeprefix("www."),
-                        html=bytes(body),
-                        encoding=(
-                            response.encoding if "charset" in content_type else None
-                        ),
-                    )
-            except (requests.RequestException, ValueError):
+                response = http.request(
+                    "GET", url, redirect=False, preload_content=False
+                )
+            except (urllib3.exceptions.HTTPError, OSError, ValueError):
                 return None
+            try:
+                target = response.get_redirect_location()
+                if target:
+                    url = urljoin(url, target)
+                    continue
+                content_type = response.headers.get("Content-Type", "").lower()
+                if response.status != 200 or "html" not in content_type:
+                    return None
+                body = bytearray()
+                for chunk in response.stream(65536, decode_content=True):
+                    body.extend(chunk)
+                    if len(body) > MAX_PAGE_BYTES or perf_counter() > deadline:
+                        return None
+                charset = re.search(r"charset=[\"']?([\w-]+)", content_type)
+                host = urllib3.util.parse_url(url).host or ""
+                return Page(
+                    site=host.removeprefix("www."),
+                    html=bytes(body),
+                    encoding=charset.group(1) if charset else None,
+                )
+            except (urllib3.exceptions.HTTPError, OSError, ValueError):
+                return None
+            finally:
+                # Closed, not drained: the rest of the body is never read.
+                response.close()
     return None
 
 
