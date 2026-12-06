@@ -5,7 +5,7 @@ FastAPI router for lyrics endpoints.
 import json
 import logging
 from datetime import datetime, timezone
-from typing import List, Literal, Optional, cast
+from typing import Any, List, Literal, Optional, cast
 
 from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -526,6 +526,9 @@ def align_song_lyrics_from_database(
 class LyricsReportRequest(BaseModel):
     # "words": the text is wrong. "timing": the words are right but out of sync.
     kind: Literal["words", "timing"]
+    # With "words": the song's other lyrics options the person looked at and
+    # said are wrong too, so the fix doesn't put one of them up.
+    wrong_option_ids: List[int] = Field(default_factory=list, max_length=50)
 
 
 def _reporter_name(requester: RequesterContext) -> str:
@@ -583,8 +586,10 @@ def report_song_lyrics(
 
     The report is recorded for an admin, and alignment is queued to try a fix:
     other lyrics for "words" (the reported ones are never used again), a
-    re-timing of the same words for "timing".
+    re-timing of the same words for "timing". Each of `wrong_option_ids` gets
+    a "words" report of its own, so an admin can undo any one of them.
     """
+    from app.repositories.lyrics_option_repository import LyricsOptionRepository
     from app.services.lyrics_retiming import shown_lyrics_key
 
     song = SongRepository(db).fetch(song_id)
@@ -594,13 +599,36 @@ def report_song_lyrics(
     if words_key is None:
         raise HTTPException(status_code=422, detail="This song has no lyrics to report")
 
-    report = LyricsReportRepository(db).report(
+    reports = LyricsReportRepository(db)
+    reporter: dict[str, Any] = {
+        "reporter_name": _reporter_name(requester),
+        "user_id": requester.user.id if requester.user else None,
+        "session_id": requester.session_id,
+    }
+    if body.kind == "words" and body.wrong_option_ids:
+        reported_keys = {words_key}
+        for option in LyricsOptionRepository(db).for_song(song.id):
+            if (
+                option.id not in body.wrong_option_ids
+                or not option.words_key
+                or option.words_key in reported_keys
+            ):
+                continue
+            reported_keys.add(option.words_key)
+            reports.report(
+                song_id=song.id,
+                kind="words",
+                words_key=option.words_key,
+                synced_lyrics=option.content if option.kind == "synced" else None,
+                plain_lyrics=option.content if option.kind == "plain" else None,
+                lyrics_from_transcript=option.source == "transcript",
+                **reporter,
+            )
+    report = reports.report(
         song_id=song.id,
         kind=body.kind,
         words_key=words_key,
-        reporter_name=_reporter_name(requester),
-        user_id=requester.user.id if requester.user else None,
-        session_id=requester.session_id,
+        **reporter,
         synced_lyrics=song.synced_lyrics,
         plain_lyrics=song.plain_lyrics,
         lyrics_from_transcript=song.lyrics_from_transcript,

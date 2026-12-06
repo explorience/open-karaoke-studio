@@ -39,14 +39,21 @@ export function useReportLyrics() {
   const queryClient = useQueryClient();
   return useApiMutation<
     { report: LyricsReport },
-    { songId: string; kind: LyricsReportKind }
+    {
+      songId: string;
+      kind: LyricsReportKind;
+      /** With "words": other options the person said are wrong too. */
+      wrongOptionIds?: number[];
+    }
   >("lyrics/songs/:id/reports", "post", {
-    mutationFn: ({ songId, kind }) =>
-      apiSend<{ report: LyricsReport }, { kind: LyricsReportKind }>(
-        `lyrics/songs/${songId}/reports`,
-        "post",
-        { kind },
-      ),
+    mutationFn: ({ songId, kind, wrongOptionIds = [] }) =>
+      apiSend<
+        { report: LyricsReport },
+        { kind: LyricsReportKind; wrong_option_ids: number[] }
+      >(`lyrics/songs/${songId}/reports`, "post", {
+        kind,
+        wrong_option_ids: wrongOptionIds,
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: REPORTS_KEY });
     },

@@ -548,8 +548,8 @@ option while it plays. A pick is saved for the song: it sets `lyrics_option_id` 
   on screen next to other timings of them: with or without the whole-song shift, and other
   sources' synced copies that share at least 70% of the words (sources rarely agree on every
   "ooh"). It also has 1 s earlier/later nudges on the live offset. Each column lights its own line against the same
-  playback time. "Use this" switches; "Use this and restart" also starts the song again. With
-  nothing to offer, "Ask for a fix" files the [report](#reports-someone-singing-says-the-lyrics-are-wrong).
+  playback time. "Use this" switches; "Use and restart" also starts the song again. The
+  button at the bottom right is always there and files the [report](#reports-someone-singing-says-the-lyrics-are-wrong).
 - **Next lyrics** goes to the next timed synced option by confidence, wrapping round; plain and
   untimed ones only when nothing else is left.
 - **The list** under them picks any option directly.
@@ -569,8 +569,10 @@ lyrics. A phone opens the panel with `open_lyrics_options` (see
 
 ## Reports: someone singing says the lyrics are wrong
 
-A report comes from the options panel's **Ask for a fix** (when it has nothing else to
-offer, or none of the timings fit), opened by the **Wrong words** / **Out of sync** buttons
+A report comes from the button at the bottom right of the options panel (**None of these: look
+for other lyrics** or **Time these from the recording**), opened by the **Wrong words** / **Out of
+sync** buttons. "None of these" also sends the other versions in the panel (`wrong_option_ids`):
+each gets its own "words" report, so none of them is put up and an admin can undo any one
 ([LyricsOptionsPanel.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsOptionsPanel.tsx)).
 Any session member can send one, not only admins.
 

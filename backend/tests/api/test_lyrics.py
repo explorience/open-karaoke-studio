@@ -469,6 +469,42 @@ def test_wrong_words_unlocks_hand_picked_lyrics_but_out_of_sync_doesnt(client):
     assert client.get(f"/api/songs/{words_song}").json()["lyricsHandPicked"] is False
 
 
+def test_none_of_these_rejects_the_other_options_too(client):
+    from app.db.models import LyricsOption
+    from app.repositories.lyrics_report_repository import LyricsReportRepository
+
+    song_id = _song_with_lyrics(client)
+    other_song_id = _create_song(client, title="Another Song")
+    db = SessionLocal()
+    seen = LyricsOption(
+        song_id=song_id, source="genius", kind="plain", content="b", words_key="seen"
+    )
+    unseen = LyricsOption(
+        song_id=song_id, source="lrclib", kind="synced", content="c", words_key="unseen"
+    )
+    elsewhere = LyricsOption(
+        song_id=other_song_id, source="web", kind="plain", content="d", words_key="else"
+    )
+    db.add_all([seen, unseen, elsewhere])
+    db.commit()
+    ids = [seen.id, elsewhere.id]
+
+    with _as_guest(client), _vocals_ready():
+        timing = {"kind": "timing", "wrong_option_ids": ids}
+        client.post(f"/api/lyrics/songs/{song_id}/reports", json=timing)
+        assert LyricsReportRepository(db).rejected_keys(song_id) == set()
+
+        words = {"kind": "words", "wrong_option_ids": ids}
+        resp = client.post(f"/api/lyrics/songs/{song_id}/reports", json=words)
+
+    assert resp.status_code == 200
+    db.rollback()
+    rejected = LyricsReportRepository(db).rejected_keys(song_id)
+    assert "seen" in rejected and len(rejected) == 2
+    assert LyricsReportRepository(db).rejected_keys(other_song_id) == set()
+    db.close()
+
+
 def test_a_song_without_lyrics_cant_be_reported(client):
     song_id = _create_song(client)
 

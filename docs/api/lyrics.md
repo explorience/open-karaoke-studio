@@ -325,6 +325,9 @@ merged per song, kind and lyrics text: reporting again bumps `reportCount`. A `w
 hand-picked lyrics clears `lyrics_hand_picked_at`, so other sources may replace them. When the song
 has a vocals stem, alignment is queued.
 
+`wrong_option_ids` (optional, only used with `words`) lists other [lyrics options](/domains/lyrics-system)
+of the song that are wrong too. Each gets a `words` report of its own, so the fix doesn't pick it.
+
 ```json
 {
   "report": {

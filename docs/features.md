@@ -647,11 +647,11 @@ How it works: [Lyrics System](/domains/lyrics-system).
 - **Lyrics options:** every copy of a song's lyrics the app finds (YouTube Music for the song's
   own video, LRCLIB, NetEase, Megalobiz…) is kept and scored, and the best shown. While the song
   plays, Wrong words or Out of sync opens a panel with every copy side by side, each lighting its
-  own line against the playing song; "Use this" (or "Use this and restart") switches, saved for
+  own line against the playing song; "Use this" (or "Use and restart") switches, saved for
   the song, with Undo. Next lyrics switches without the panel.
-- **Reports:** when the panel has nothing better, "Ask for a fix" reports Wrong words or Out of
-  sync. The app tries other lyrics or re-times the same words, and lists the report on the admin
-  Lyrics Reports page
+- **Reports:** when nothing in the panel is right, "None of these: look for other lyrics" or "Time
+  these from the recording" asks the app for a fix. It finds other lyrics or re-times the same
+  words, and lists the report on the admin Lyrics Reports page
 
 **Status:** ✅ Working
 

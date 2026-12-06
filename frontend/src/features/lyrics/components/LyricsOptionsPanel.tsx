@@ -12,6 +12,11 @@
  *   without the whole-song shift, other sources' copies with nearly the same
  *   words), plus big earlier/later nudges for when all are equally late.
  *
+ * The button at the bottom right asks the app for a fix, however many columns
+ * there are: other lyrics, or these timed from the recording.
+ *
+ * The TV is only 540 px high, so the lyrics shrink to keep the buttons on it.
+ *
  * Opened from the stage rail, or from a phone in the session
  * (useLyricsSessionSync). Picks save for the song.
  */
@@ -87,7 +92,7 @@ const OptionColumn: React.FC<{
 }> = ({ column, disabled, onUse }) => (
   <div
     className={cn(
-      "flex w-[17rem] shrink-0 flex-col gap-3 rounded-lg border p-4",
+      "flex min-h-0 w-[17rem] shrink-0 flex-col gap-3 rounded-lg border p-4",
       column.onScreen
         ? "border-primary/60 bg-primary/5"
         : "border-glass-border/30 bg-glass/10",
@@ -99,7 +104,7 @@ const OptionColumn: React.FC<{
         <span className="text-sm text-foreground-dim">{column.note}</span>
       )}
     </div>
-    <div className="h-[11rem] overflow-hidden">
+    <div className="min-h-0 shrink grow basis-[11rem] overflow-hidden">
       {column.lrc ? (
         <OptionLines lrc={column.lrc} />
       ) : (
@@ -109,11 +114,11 @@ const OptionColumn: React.FC<{
       )}
     </div>
     {!column.onScreen && (
-      <div className="mt-auto flex flex-col gap-2">
+      <div className="flex gap-2">
         <Button
           disabled={disabled}
           onClick={() => onUse(column, false)}
-          className="h-11 text-base font-semibold"
+          className="h-11 flex-1 px-3 text-base font-semibold"
         >
           Use this
         </Button>
@@ -121,9 +126,9 @@ const OptionColumn: React.FC<{
           variant="outline"
           disabled={disabled}
           onClick={() => onUse(column, true)}
-          className="h-10 text-sm"
+          className="h-11 px-3 text-sm"
         >
-          Use this and restart
+          Use and restart
         </Button>
       </div>
     )}
@@ -170,15 +175,27 @@ const LyricsOptionsPanel: React.FC<LyricsOptionsPanelProps> = ({ songId }) => {
     });
 
   const askForFix = () => {
-    fixes.report(mode);
+    // Every version here is wrong, so the search mustn't put one of them up.
+    fixes.report(
+      mode,
+      mode === "words" ? choices.map((c) => c.option.id) : undefined,
+    );
     closePanel();
   };
 
+  let fixLabel = "Time these from the recording";
+  if (fixes.reported.has(mode)) fixLabel = "Asked for a fix";
+  else if (mode === "words")
+    fixLabel =
+      choices.length > 0
+        ? "None of these: look for other lyrics"
+        : "Look for other lyrics";
+
   return (
     <Dialog open={open} onOpenChange={(next) => !next && closePanel()}>
-      <DialogContent className="max-h-[90vh] w-[94vw] max-w-[94vw] gap-4 sm:max-w-[94vw]">
+      <DialogContent className="flex max-h-[96vh] w-[94vw] max-w-[94vw] flex-col gap-4 p-4 sm:max-w-[94vw] lg:p-6">
         <DialogHeader>
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4 pr-8">
             <DialogTitle className="text-2xl">{TITLES[mode].title}</DialogTitle>
             <ToggleGroup
               type="single"
@@ -201,7 +218,7 @@ const LyricsOptionsPanel: React.FC<LyricsOptionsPanelProps> = ({ songId }) => {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        <div className="flex min-h-0 gap-3 overflow-x-auto pb-2">
           {columns.map((column) => (
             <OptionColumn
               key={column.key}
@@ -211,70 +228,61 @@ const LyricsOptionsPanel: React.FC<LyricsOptionsPanelProps> = ({ songId }) => {
             />
           ))}
           {!isLoading && choices.length === 0 && (
-            <div className="flex min-h-[11rem] flex-1 flex-col items-start justify-center gap-3 rounded-lg border border-dashed border-glass-border/30 p-6">
+            <div className="flex flex-1 flex-col items-start justify-center gap-3 rounded-lg border border-dashed border-glass-border/30 p-6">
               <p className="text-lg">
                 {mode === "words"
                   ? "No other lyrics found for this song."
                   : "No other timing for these lyrics yet."}
               </p>
-              <Button
-                variant="outline"
-                onClick={askForFix}
-                disabled={!fixes.hasLyrics || fixes.reported.has(mode)}
-                className="h-11 text-base"
-              >
-                {fixes.reported.has(mode)
-                  ? "Asked for a fix"
-                  : mode === "words"
-                    ? "Ask for a fix: look for other lyrics"
-                    : "Ask for a fix: time them from the recording"}
-              </Button>
             </div>
           )}
         </div>
 
-        {mode === "timing" && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-glass-border/20 pt-4">
-            <span className="text-base text-foreground-dim">
-              All of them late or early?
-            </span>
-            <Button
-              variant="outline"
-              className="h-11 text-base"
-              onClick={() => setLyricsOffset(lyricsOffset + NUDGE_MS)}
-            >
-              Lyrics 1 s earlier
-            </Button>
-            <Button
-              variant="outline"
-              className="h-11 text-base"
-              onClick={() => setLyricsOffset(lyricsOffset - NUDGE_MS)}
-            >
-              Lyrics 1 s later
-            </Button>
-            {fixes.canSaveOffset && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-glass-border/20 pt-4">
+          {mode === "timing" && (
+            <>
+              <span className="hidden text-base text-foreground-dim lg:inline">
+                All of them late or early?
+              </span>
               <Button
+                variant="outline"
                 className="h-11 text-base"
-                disabled={fixes.isSaving}
-                onClick={fixes.saveOffset}
+                onClick={() => setLyricsOffset(lyricsOffset + NUDGE_MS)}
               >
-                Keep this timing
+                Lyrics 1 s earlier
               </Button>
-            )}
-            {choices.length > 0 && (
               <Button
-                variant="ghost"
-                className="ml-auto h-11 text-base"
-                onClick={askForFix}
-                disabled={fixes.reported.has("timing")}
+                variant="outline"
+                className="h-11 text-base"
+                onClick={() => setLyricsOffset(lyricsOffset - NUDGE_MS)}
               >
-                {fixes.reported.has("timing")
-                  ? "Asked for a fix"
-                  : "None fit: time them from the recording"}
+                Lyrics 1 s later
               </Button>
-            )}
-          </div>
-        )}
+              {fixes.canSaveOffset && (
+                <Button
+                  className="h-11 text-base"
+                  disabled={fixes.isSaving}
+                  onClick={fixes.saveOffset}
+                >
+                  Keep this timing
+                </Button>
+              )}
+            </>
+          )}
+          <Button
+            variant="outline"
+            className="ml-auto h-11 text-base"
+            onClick={askForFix}
+            disabled={
+              isLoading ||
+              !fixes.hasLyrics ||
+              fixes.isReporting ||
+              fixes.reported.has(mode)
+            }
+          >
+            {fixLabel}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );
