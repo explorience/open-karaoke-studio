@@ -127,10 +127,45 @@ def is_credit_line(text: str) -> bool:
     return bool(_CREDIT_LINE.match(text))
 
 
-def clean_synced(content: str) -> str:
-    """LRC lines only, credit lines and metadata tags ([ar:], [ti:]) dropped."""
-    lines: list[str] = []
+_REPEATED_LRC_LINE = re.compile(
+    r"((?:\[\d{1,2}:\d{2}(?:\.\d{2,3})?\]\s*){2,})(.*)", re.DOTALL
+)
+_LRC_TIME = re.compile(r"\[(\d{1,2}):(\d{2}(?:\.\d{2,3})?)\]")
+
+
+def expand_repeated_lines(content: str) -> str:
+    """Write out lines that carry several times, as NetEase sends them.
+
+    "[00:10.00][01:20.00]Chorus" is one line sung twice. Each time gets a line
+    of its own, and the lines go in the order they're sung. Lyrics without
+    such lines come back as they are.
+    """
+    timed: list[tuple[float, str]] = []
+    expanded = False
     for raw in content.strip().splitlines():
+        line = raw.strip()
+        repeated = _REPEATED_LRC_LINE.match(line)
+        if repeated:
+            expanded = True
+            times, text = list(_LRC_TIME.finditer(repeated.group(1))), repeated.group(2)
+        else:
+            first = _LRC_TIME.match(line)
+            if not first:
+                continue  # a metadata tag
+            times, text = [first], line[first.end() :]
+        timed.extend(
+            (int(time.group(1)) * 60 + float(time.group(2)), time.group(0) + text)
+            for time in times
+        )
+    if not expanded:
+        return content
+    return "\n".join(line for _, line in sorted(timed, key=lambda entry: entry[0]))
+
+
+def clean_synced(content: str) -> str:
+    """LRC lines only, one time each, credit lines and metadata tags ([ar:], [ti:]) dropped."""
+    lines: list[str] = []
+    for raw in expand_repeated_lines(content).strip().splitlines():
         line = raw.strip()
         match = LRC_LINE_PATTERN.match(line)
         if not match:
