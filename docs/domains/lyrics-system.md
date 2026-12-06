@@ -439,8 +439,9 @@ The rules behind those boxes:
   and the anchor offset estimate load `vocals.mp3` summed with `backing_vocals.mp3`
   (`load_sung_vocals` in [audio.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/audio.py)),
   scaled down only if the sum clips. Lines the backing vocals sing would otherwise be aligned
-  against silence. A song separated without backing vocals is aligned on its lead alone. ASR
-  transcription and language detection from the singing still listen to `vocals.mp3`. Where
+  against silence. A song separated without backing vocals is aligned on its lead alone.
+  WhisperX transcription hears the same mix; language detection from the singing still listens
+  to `vocals.mp3`. Where
   the backing stem is mostly echoes and doubles of the lead (a heavily delayed vocal, such as
   Grimes' Delicate Weapon), the mix can pull a line's words late or early.
 - **Forced alignment only works on synced text.** WhisperX's aligner searches for each line's

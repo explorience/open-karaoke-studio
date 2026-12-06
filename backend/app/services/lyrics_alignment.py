@@ -502,30 +502,13 @@ def align_line_chunks(
     )
 
 
-def _align_segments(
-    segments: list[dict],
-    input_tokens: list[tuple[int, str]],
-    vocals_path: Path,
-    *,
-    language: str,
-    device: str,
-    alignment_mode: str,
-    line_count: int,
-    segment_line_indices: list[int] | None,
-) -> AlignmentResult | None:
-    """Run WhisperX forced alignment on text segments and label each word's line.
+def load_sung_vocals_16k(vocals_path: Path, *, alignment_mode: str) -> np.ndarray:
+    """The lead and backing vocals as WhisperX wants them: float32 mono at 16 kHz.
 
-    `segment_line_indices` (one line per segment) allows the legacy
-    segment-position fallback when the token walk fails; without it, a failed
-    walk returns None.
+    Loaded once inside shared_alignment_inputs(). `alignment_mode` only labels
+    the timing log.
     """
-    from datetime import datetime, timezone
-
-    import whisperx
-
-    device = _resolve_alignment_device(device)
     song_id = _song_id_from_vocals_path(vocals_path)
-
     shared = _shared_inputs.get()
     audio_key = ("audio", str(vocals_path))
     if shared is not None and audio_key in shared:
@@ -556,6 +539,35 @@ def _align_segments(
         )
         if shared is not None:
             shared[audio_key] = y_16k
+    return y_16k
+
+
+def _align_segments(
+    segments: list[dict],
+    input_tokens: list[tuple[int, str]],
+    vocals_path: Path,
+    *,
+    language: str,
+    device: str,
+    alignment_mode: str,
+    line_count: int,
+    segment_line_indices: list[int] | None,
+) -> AlignmentResult | None:
+    """Run WhisperX forced alignment on text segments and label each word's line.
+
+    `segment_line_indices` (one line per segment) allows the legacy
+    segment-position fallback when the token walk fails; without it, a failed
+    walk returns None.
+    """
+    from datetime import datetime, timezone
+
+    import whisperx
+
+    device = _resolve_alignment_device(device)
+    song_id = _song_id_from_vocals_path(vocals_path)
+
+    shared = _shared_inputs.get()
+    y_16k = load_sung_vocals_16k(vocals_path, alignment_mode=alignment_mode)
 
     if not segments:
         logger.warning("align_lyrics_to_vocals: no segments constructed")

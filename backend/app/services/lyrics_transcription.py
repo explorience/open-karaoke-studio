@@ -13,6 +13,7 @@ from app.services.lyrics_alignment import (
     _build_instrumental_intervals,
     _is_cuda_device,
     _resolve_alignment_device,
+    load_sung_vocals_16k,
 )
 from app.services.lyrics_line_fixes import format_lrc_timestamp
 from app.services.lyrics_line_split import split_words_into_lines
@@ -30,6 +31,9 @@ DEFAULT_QWEN_MODEL = "Qwen/Qwen3-ASR-1.7B"
 QWEN_FORCED_ALIGNER = "Qwen/Qwen3-ForcedAligner-0.6B"
 QWEN_MAX_NEW_TOKENS = 1024
 
+# A letter or short syllable four or more times in a row ("Oooooo", "nananana").
+_HELD_SOUND_RE = re.compile(r"([^\W\d_]{1,4}?)\1{3,}", re.IGNORECASE)
+
 
 class TranscribedLyricsResult(TypedDict):
     plain_lyrics: str
@@ -45,6 +49,15 @@ def _song_id_from_vocals_path(vocals_path: Path) -> str:
 
 def _normalize_text(text: str) -> str:
     return " ".join((text or "").strip().split())
+
+
+def _shorten_held_sounds(text: str) -> str:
+    """Cut a long held sound to three repeats: "Oooooo" becomes "Ooo".
+
+    Whisper can write one held note as a single word hundreds of letters long,
+    which no screen fits and the aligner can't time.
+    """
+    return _HELD_SOUND_RE.sub(lambda match: match[0][: 3 * len(match[1])], text)
 
 
 def _resolve_asr_provider(provider: str | None) -> ASRProvider:
@@ -362,7 +375,7 @@ def _transcribe_with_whisperx(
             )
             activity_started = True
 
-        audio = whisperx.load_audio(str(vocals_path))
+        audio = load_sung_vocals_16k(vocals_path, alignment_mode="asr")
 
         model_load_started_at = perf_counter()
         model = whisperx.load_model(
@@ -414,6 +427,10 @@ def _transcribe_with_whisperx(
         logger.warning("WhisperX ASR produced no segments for %s", vocals_path)
         log_lyrics_event(song_id, "lyrics_asr_empty", provider="whisperx")
         return None
+    raw_segments = [
+        {**segment, "text": _shorten_held_sounds(str(segment.get("text", "")))}
+        for segment in raw_segments
+    ]
 
     aligned_result: dict[str, Any] | None = None
     align_language = (
@@ -606,7 +623,12 @@ def transcribe_lyrics_from_vocals(
     batch_size: int = 16,
     provider: str | None = None,
 ) -> TranscribedLyricsResult | None:
-    """Transcribe vocals and format the result for lyrics storage."""
+    """Transcribe vocals and format the result for lyrics storage.
+
+    WhisperX hears the lead and backing vocals together, like alignment: lines
+    in the backing stem are silence on the lead. Qwen3 (experiments only) hears
+    the file it's given.
+    """
     song_id = _song_id_from_vocals_path(vocals_path)
     resolved_provider = _resolve_asr_provider(provider)
     resolved_device = _resolve_alignment_device(device)

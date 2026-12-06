@@ -1,7 +1,14 @@
+from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
 
-from app.services.lyrics_transcription import _build_transcription_result
+import pytest
+
+from app.services.lyrics_transcription import (
+    _build_transcription_result,
+    _shorten_held_sounds,
+    transcribe_lyrics_from_vocals,
+)
 
 
 def _build(segments):
@@ -143,3 +150,37 @@ def test_a_segment_is_cut_after_a_sentence_ends():
 
     assert result is not None
     assert result["plain_lyrics"].splitlines() == ["Hold on.", "Let it go"]
+
+
+@pytest.mark.parametrize(
+    ("heard", "shown"),
+    [
+        ("O" + "o" * 900, "Ooo"),
+        ("na" * 40 + " hey", "nanana hey"),
+        ("Ooh, I'm sooo free in Mississippi", "Ooh, I'm sooo free in Mississippi"),
+        ("10000 reasons", "10000 reasons"),
+    ],
+)
+def test_a_held_sound_is_cut_to_three_repeats(heard, shown):
+    assert _shorten_held_sounds(heard) == shown
+
+
+def test_whisper_hears_the_lead_and_backing_vocals_together():
+    module = "app.services.lyrics_transcription"
+    mix = object()
+    segment = {"start": 1.0, "end": 9.0, "text": "O" + "o" * 900}
+    with (
+        patch(f"{module}.log_lyrics_event"),
+        patch(f"{module}.load_sung_vocals_16k", return_value=mix),
+        patch("whisperx.load_model") as load_model,
+        patch("whisperx.load_align_model", return_value=(None, None)),
+        patch("whisperx.align", return_value={}) as align,
+    ):
+        transcribe = load_model.return_value.transcribe
+        transcribe.return_value = {"segments": [segment], "language": "en"}
+        result = transcribe_lyrics_from_vocals(Path("s1/vocals.mp3"), device="cpu")
+
+    assert transcribe.call_args.args[0] is mix
+    assert align.call_args.args[0][0]["text"] == "Ooo"
+    assert result is not None
+    assert result["plain_lyrics"] == "Ooo"
