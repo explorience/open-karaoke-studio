@@ -45,7 +45,8 @@ COPY . .
 ENV PYTHONPATH=/app/backend
 
 # Environment variables for PyTorch/CUDA compatibility
-ENV PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:128
+# (not max_split_size_mb: it makes PyTorch 2.8 segfault, see run_celery.sh)
+ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 ENV OMP_NUM_THREADS=1
 
 # Add entrypoint script

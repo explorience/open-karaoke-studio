@@ -17,7 +17,9 @@ if [ -z "$DATABASE_URL" ]; then
 fi
 
 # Set critical environment variables for PyTorch/CUDA compatibility
-export PYTORCH_CUDA_ALLOC_CONF="max_split_size_mb:128"
+# Not max_split_size_mb: with it, PyTorch 2.8 segfaults when GPU memory runs short
+# (release_available_cached_blocks reads a block it just freed).
+export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
 export CUDA_VISIBLE_DEVICES="0"
 export OMP_NUM_THREADS="1" # Prevent OpenMP conflicts
 
