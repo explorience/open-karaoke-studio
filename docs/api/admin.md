@@ -14,7 +14,7 @@ A batch job works through the whole library one song (or artist, or album) at a 
 | `album_art_videos` | Marks songs whose YouTube video is an album track upload (its picture is the album cover), from the saved yt-dlp info, else YouTube | `missing`, `all` |
 | `fingerprint` | AcoustID fingerprint; links the MusicBrainz recording, or suggests a different name for review | `missing`, `retry` |
 | `artist_images` | Discogs artist photos | `missing` |
-| `lyrics_alignment` | Queues one `align_song_lyrics` job per song | `missing`, `repair`, `all`, `retime` (every song with lyrics, keeping its lyrics) |
+| `lyrics_alignment` | Queues one `align_song_lyrics` job per song | `missing`, `repair`, `all`, `retime` (every song with lyrics, keeping its lyrics), `retime_old` (the same, only songs whose word timing came from an older version), `options` (songs never searched for lyrics options) |
 | `lrc_offset` | Sweeps each song's LRC for a whole-song offset (±12 s) on the GPU and stores the result without changing the lyrics; `apply` shifts the songs whose shift passed the gate and gained at least 0.07 (see [Lyrics system](../domains/lyrics-system.md#lrc-offset-sweep-job)) | `missing`, `all`, `apply` |
 | `long_lyric_lines` | Cuts stored lyric lines too long to be one line (over 12 words in a transcript, over 20 in any other LRC) from their word timing; no audio or GPU (see [Lyrics system](../domains/lyrics-system.md#long-lyric-lines-job)) | `missing` |
 | `audio_source` | Downloads YouTube songs again whose audio came from a combined 360p video file, and separates them again; songs whose saved yt-dlp info shows an audio-only download are only marked (see [Ingestion pipeline](../domains/ingestion-pipeline.md#re-downloading-low-quality-audio)) | `missing` |

@@ -582,7 +582,7 @@ GET /api/lyrics/batch/align
 
 ### Run Batch Alignment
 
-Runs go through the `lyrics_alignment` batch job (modes `missing`, `repair`, `all`, `retime`, `options`): see [Admin API](admin.md).
+Runs go through the `lyrics_alignment` batch job (modes `missing`, `repair`, `all`, `retime`, `retime_old`, `options`): see [Admin API](admin.md).
 
 ---
 

@@ -766,9 +766,11 @@ run, and why:
 | `reported` | An unresolved lyrics report exists |
 
 `batch_align_lyrics` ([batch_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/batch_tasks.py)) runs in mode
-`missing`, `repair`, `all`, `retime` or `options`. `retime` takes every song with vocals and lyrics and
+`missing`, `repair`, `all`, `retime`, `retime_old` or `options`. `retime` takes every song with vocals and lyrics and
 runs it without remote candidates, so each keeps its lyrics and only the timing is redone: the
-way to measure an aligner change on the same words. `options` takes songs whose
+way to measure an aligner change on the same words. `retime_old` does the same for processed songs
+whose `word_timing_version` is behind, so running it again picks up only what failed. It leaves out songs with
+words reported as wrong, since a transcript could replace those. `options` takes songs whose
 [lyrics options](#lyrics-options) were never searched for (hand-picked ones left alone), newest
 first, since new songs are the likeliest to have bad lyrics. It aligns nothing itself. Its run stays open after queuing and counts the queued jobs as they finish (`refresh_handed_off` in [batch_run_repository.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/repositories/batch_run_repository.py)), and stopping or pausing it takes the waiting ones off the queue (Resume queues the paused ones again). It only takes off jobs still on the tasks it queued, so a song someone asked for by hand meanwhile keeps its place. It queues one `align_song_lyrics` per
 selected song on the low-priority `lyrics_backfill` queue, so a batch song goes through exactly
@@ -779,8 +781,8 @@ from `alignment_summary` in [batch_jobs.py](https://github.com/spencerfrost/open
 **Library runs leave lyrics that work alone** (`lyrics_work` in
 [lyrics_repair.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_repair.py)):
 synced lyrics with word timing that fits them, not an AI transcript, with no open report. In every
-mode but `retime`, such a song gets its other options found and timed, ready to switch to, and
-what's on screen isn't touched (`options_only`). Re-timing working lyrics is `retime`'s job.
+mode but the two re-time ones, such a song gets its other options found and timed, ready to switch to, and
+what's on screen isn't touched (`options_only`). Re-timing working lyrics is their job.
 
 ### LRC offset sweep job
 

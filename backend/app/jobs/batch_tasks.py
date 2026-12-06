@@ -419,11 +419,16 @@ def batch_align_lyrics(mode: str = "missing", run_id: Optional[int] = None) -> d
     takes the queued jobs back off (RunTracker.hand_off).
 
     `retime` keeps each song's stored lyrics and redoes only the timing, so a
-    change to the aligner is measured on the same words.
+    change to the aligner is measured on the same words. `retime_old` does that
+    only for songs whose timing came from an older version of alignment.
     """
     from app.db.database import get_db_session
     from app.jobs.lyrics_dispatch import enqueue_song_alignment
-    from app.services.lyrics_repair import count_reasons, select_songs_for_alignment
+    from app.services.lyrics_repair import (
+        RETIME_MODES,
+        count_reasons,
+        select_songs_for_alignment,
+    )
 
     selected: list = []
     with_vocals = 0
@@ -440,7 +445,7 @@ def batch_align_lyrics(mode: str = "missing", run_id: Optional[int] = None) -> d
             run.start(len(selected))
             for song, reasons in selected:
                 dispatch = enqueue_song_alignment(
-                    song, include_remote=mode != "retime", background=True
+                    song, include_remote=mode not in RETIME_MODES, background=True
                 )
                 queued += int(dispatch["dispatched"])
                 if dispatch["dispatched"]:

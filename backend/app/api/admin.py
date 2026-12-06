@@ -235,6 +235,7 @@ def resume_run(
     """Carry on a paused run from where it stopped."""
     from app.jobs.lyrics_dispatch import requeue_paused_alignments
     from app.repositories.batch_run_repository import CannotPause
+    from app.services.lyrics_repair import RETIME_MODES
 
     repo = BatchRunRepository(db)
     run = repo.get(run_id)
@@ -251,7 +252,7 @@ def resume_run(
         # they're all queued, so a failure part-way loses none of them.
         try:
             task_ids = requeue_paused_alignments(
-                paused_songs, include_remote=run.mode != "retime"
+                paused_songs, include_remote=run.mode not in RETIME_MODES
             )
         except Exception as e:
             logger.error("Couldn't queue batch run %s: %s", run.id, e, exc_info=True)

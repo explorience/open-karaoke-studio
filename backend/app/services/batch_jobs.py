@@ -240,7 +240,7 @@ JOBS: dict[str, BatchJob] = {
         BatchJob(
             kind="lyrics_alignment",
             task_name="batch_align_lyrics",
-            modes=("missing", "repair", "all", "retime", "options"),
+            modes=("missing", "repair", "all", "retime", "retime_old", "options"),
             covered=_songs,
             missing=_songs,
         ),
@@ -326,6 +326,7 @@ def alignment_summary(session: Session) -> dict:
 
     selected, with_vocals = select_songs_for_alignment(session, "all")
     without_options, _ = select_songs_for_alignment(session, "options")
+    old_timing, _ = select_songs_for_alignment(session, "retime_old")
     aligned = sum(1 for song, _ in selected if song.word_synced_lyrics)
     needs_repair = [(song, reasons) for song, reasons in selected if reasons]
     with_lyrics = sum(
@@ -338,6 +339,7 @@ def alignment_summary(session: Session) -> dict:
             "repair": len(needs_repair),
             "all": with_vocals,
             "retime": with_lyrics,
+            "retime_old": len(old_timing),
             "options": len(without_options),
         },
         "repairReasons": count_reasons(needs_repair),
