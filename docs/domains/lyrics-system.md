@@ -446,7 +446,8 @@ The rules behind those boxes:
   word, and a break line timed inside the long line moves to its end.
 - **Words must read as the stored LRC.** `_fit_words_to_lyrics` re-derives every word's
   `line_index` from the exact text being stored and rejects the result if the words don't match
-  that text token by token.
+  that text token by token. WhisperX repeats the end of a word like "forever!?" as a word
+  of its own; `_without_repeated_endings` drops that first.
 - **Section-break formatting happens before alignment.** `_format_synced_lyrics_for_storage` runs
   [lyrics_analysis.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_analysis.py) and inserts blank timestamped
   lines at likely verse/chorus boundaries. That renumbers lines, so it has to happen before

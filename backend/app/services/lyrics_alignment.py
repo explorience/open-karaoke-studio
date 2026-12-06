@@ -12,11 +12,12 @@ by HuggingFace in ~/.cache/huggingface/.
 
 import logging
 import os
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from time import perf_counter
-from typing import TypedDict
+from typing import Any, TypedDict, TypeVar
 
 import numpy as np
 
@@ -27,6 +28,8 @@ from app.services.lyrics_analysis import LrcLine, parse_lrc_lines
 from app.services.lyrics_timing import log_lyrics_event
 
 logger = logging.getLogger(__name__)
+
+_Word = TypeVar("_Word", bound=Mapping[str, Any])
 
 
 # Audio and models loaded inside shared_alignment_inputs(), reused by every
@@ -180,6 +183,34 @@ def _flatten_output_words(result_segments: list[dict]) -> list[dict]:
     return words
 
 
+def _without_repeated_endings(
+    words: list[_Word], input_tokens: list[tuple[int, str]]
+) -> list[_Word]:
+    """
+    Drop the punctuation WhisperX hands back twice.
+
+    Its sentence splitter cuts "forever!?" after the "!", and the "?" comes
+    back both on the end of the word and as a word of its own. A word that
+    isn't the next one in the text, has no letters or digits, and is how the
+    word before it ends is that repeat.
+    """
+    kept: list[_Word] = []
+    for word in words:
+        text = word.get("word", "").strip()
+        position = len(kept)
+        expected = input_tokens[position][1] if position < len(input_tokens) else None
+        if (
+            kept
+            and text
+            and text != expected
+            and not any(char.isalnum() for char in text)
+            and kept[-1].get("word", "").strip().endswith(text)
+        ):
+            continue
+        kept.append(word)
+    return kept
+
+
 def _assign_line_indices(
     result_segments: list[dict],
     input_tokens: list[tuple[int, str]],
@@ -188,8 +219,9 @@ def _assign_line_indices(
     Pair WhisperX's flattened output words with the flattened input tokens
     positionally, taking the line index from the input side.
 
-    Forced alignment aligns known text: WhisperX never adds, drops, or
-    reorders words, it only re-groups them into different output segments
+    Forced alignment aligns known text: apart from repeated punctuation
+    (_without_repeated_endings), WhisperX never adds, drops, or reorders
+    words, it only re-groups them into different output segments
     (splitting one input line into several sentences, or merging several back
     together — see whisperx/alignment.py's sentence-split + groupby). That
     makes position the only reliable key; `seg_idx` on the output side is
@@ -200,7 +232,9 @@ def _assign_line_indices(
     back to the old segment-position behaviour rather than store a mapping
     that is wrong in some new way.
     """
-    output_words = _flatten_output_words(result_segments)
+    output_words = _without_repeated_endings(
+        _flatten_output_words(result_segments), input_tokens
+    )
     if len(output_words) != len(input_tokens):
         logger.warning(
             "Line-index token walk: %d output words vs %d input tokens, falling back",
@@ -294,6 +328,7 @@ def recompute_alignment_line_indices(
     ]
 
     input_tokens = _segments_to_input_tokens(segments, content_line_indices)
+    words = _without_repeated_endings(words, input_tokens)
     if len(input_tokens) != len(words):
         return None
 
