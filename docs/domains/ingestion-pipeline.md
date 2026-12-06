@@ -475,7 +475,7 @@ would hit the same full GPU) and reaches the task.
 **Transient failures retry.** In both `process_youtube_job` and `process_audio_job`, a failure that
 `is_transient_processing_error` ([jobs/exceptions.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/exceptions.py))
 recognises — GPU out of memory (`is_cuda_out_of_memory`, shared with lyrics alignment; the error has to name CUDA, so the machine's own RAM running out doesn't count), or a network-level download error (DNS, timeouts, resets, HTTP
-5xx) — parks the job as `PENDING` with a "trying again in N min" message and calls `self.retry`
+403 or 5xx) — parks the job as `PENDING` with a "trying again in N min" message and calls `self.retry`
 after 1, 5, then 15 minutes. The song stays `processing` throughout. A retry reuses the
 already-downloaded `original.mp3`; first attempts always download. Only once retries run out does
 the song become `error`, with the real cause in `error_message`. The whole call is bracketed by
@@ -576,8 +576,11 @@ mp4 whose AAC audio stops at 16 kHz, and separation runs on that.
 
 Downloads ask for `bestaudio/best`, which on YouTube is normally format 251 (Opus, ~130 kbps,
 full bandwidth) or 140 (AAC, 128 kbps). YouTube sometimes lists an audio-only stream and then
-refuses it (HTTP 403) while the combined file still downloads, so a failed download tries again
-with `best` before giving up. `FFmpegExtractAudio` then re-encodes it to a 320 kbps
+refuses it (HTTP 403). `_download_audio` then asks for new links and tries again after 2 and 5
+seconds, which usually works. If it's still refused, it tries the combined file (`best`). Many
+videos don't offer one; then the 403 is the error, and the job tries again later like any
+transient failure. Any other download error goes straight to the combined file.
+`FFmpegExtractAudio` then re-encodes it to a 320 kbps
 `original.mp3`, the name every later step reads. The re-encode adds no quality. The format yt-dlp
 picked is in `original.info.json` (`format_id`), and `songs.audio_source_version` is set when it
 was an audio-only stream. Songs downloaded from format 18 keep that audio until the

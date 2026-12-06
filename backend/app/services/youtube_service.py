@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,9 @@ logger = logging.getLogger(__name__)
 # How YouTube opens the description of an album track it made from a label's
 # delivery (the "Artist - Topic" channels).
 _ALBUM_TRACK_DESCRIPTION = "Provided to YouTube by"
+
+# Seconds to wait before each new try when YouTube refuses an audio stream.
+_REFUSED_AUDIO_WAITS = (2, 5)
 
 
 def is_audio_only_download(info: dict[str, Any]) -> bool:
@@ -148,6 +152,47 @@ class YouTubeService(YouTubeServiceInterface):
             raise ServiceError(f"Could not download video info from {url}")
         return dict(info)
 
+    def _download_audio(
+        self, ydl_opts: dict[str, Any], url: str, song_dir: Path
+    ) -> dict[str, Any]:
+        """Download the audio, getting past YouTube's passing refusals.
+
+        YouTube sometimes lists an audio-only stream and then refuses it (HTTP
+        403). Each try asks YouTube for new links, and those usually work. If
+        they don't, the combined video file is the last resort; many videos
+        don't offer one, and then the refusal is the error worth reporting.
+        """
+        waits = iter(_REFUSED_AUDIO_WAITS)
+        while True:
+            try:
+                return self._download_with(ydl_opts, url)
+            except DownloadError as e:
+                audio_error = e
+            for partial in song_dir.glob("original.*.part"):
+                partial.unlink(missing_ok=True)
+            wait = next(waits, None) if "HTTP Error 403" in str(audio_error) else None
+            if wait is None:
+                break
+            logger.warning(
+                "YouTube refused the audio for %s (%s); trying new links in %ss",
+                url,
+                audio_error,
+                wait,
+            )
+            time.sleep(wait)
+
+        logger.warning(
+            "Audio-only download of %s failed (%s); trying the combined video file",
+            url,
+            audio_error,
+        )
+        try:
+            return self._download_with({**ydl_opts, "format": "best"}, url)
+        except DownloadError as e:
+            if "Requested format is not available" in str(e):
+                raise audio_error from e
+            raise
+
     def download_video(
         self,
         video_id_or_url: str,
@@ -209,22 +254,8 @@ class YouTubeService(YouTubeServiceInterface):
                 **cookie_opts,
             }
 
-            # Download video. YouTube sometimes lists an audio-only stream and
-            # then refuses it (HTTP 403) while the combined file still works,
-            # so a failed audio-only download tries that before giving up.
             try:
-                try:
-                    info = self._download_with(ydl_opts, url)
-                except DownloadError as e:
-                    logger.warning(
-                        "Audio-only download of %s failed (%s); trying the "
-                        "combined video file",
-                        video_id,
-                        e,
-                    )
-                    for partial in song_dir.glob("original.*.part"):
-                        partial.unlink(missing_ok=True)
-                    info = self._download_with({**ydl_opts, "format": "best"}, url)
+                info = self._download_audio(ydl_opts, url, song_dir)
             finally:
                 if cookie_tmp_path:
                     Path(cookie_tmp_path).unlink(missing_ok=True)

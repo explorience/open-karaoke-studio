@@ -10,10 +10,11 @@ class AudioProcessingError(Exception):
 
 
 # Download failures that say nothing about the video itself — DNS blips,
-# dropped connections, YouTube having a bad minute. A later attempt can work.
+# dropped connections, YouTube having a bad minute or refusing a stream it
+# serves moments later (403). A later attempt can work.
 _TRANSIENT_DOWNLOAD_PATTERN = re.compile(
     r"name resolution|timed out|connection (reset|refused|aborted)"
-    r"|temporary failure|network is unreachable|HTTP Error 5\d\d",
+    r"|temporary failure|network is unreachable|HTTP Error (403|5\d\d)",
     re.IGNORECASE,
 )
 

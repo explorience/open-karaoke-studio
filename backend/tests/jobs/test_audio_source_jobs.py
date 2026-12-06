@@ -260,9 +260,12 @@ class TestDownloadVideoFallback:
                 raise step
             return step(opts, url)
 
-        with patch.object(
-            YouTubeService, "_download_with", side_effect=next_step
-        ) as download:
+        with (
+            patch("app.services.youtube_service.time.sleep"),
+            patch.object(
+                YouTubeService, "_download_with", side_effect=next_step
+            ) as download,
+        ):
             _, details = YouTubeService(file_service=object()).download_video(
                 "vid1", song_id="s1", into=tmp_path
             )
@@ -281,13 +284,50 @@ class TestDownloadVideoFallback:
 
         (tmp_path / "original.webm.part").write_text("half")
         download, details = self._download(
-            tmp_path, [DownloadError("HTTP Error 403"), self._writes(VIDEO_INFO)]
+            tmp_path,
+            [DownloadError("HTTP Error 403")] * 3 + [self._writes(VIDEO_INFO)],
+        )
+
+        formats = [c.args[0]["format"] for c in download.call_args_list]
+        assert formats == ["bestaudio/best"] * 3 + ["best"]
+        assert details["audio_only"] is False
+        assert not (tmp_path / "original.webm.part").exists()
+
+    def test_a_refused_stream_is_tried_again_with_new_links(self, tmp_path):
+        from yt_dlp.utils import DownloadError
+
+        download, details = self._download(
+            tmp_path, [DownloadError("HTTP Error 403"), self._writes(AUDIO_INFO)]
+        )
+
+        formats = [c.args[0]["format"] for c in download.call_args_list]
+        assert formats == ["bestaudio/best"] * 2
+        assert details["audio_only"] is True
+
+    def test_with_no_video_file_either_the_refusal_is_the_error(self, tmp_path):
+        """The refusal is what lets the job try again later."""
+        from yt_dlp.utils import DownloadError
+
+        from app.exceptions import ServiceError
+        from app.jobs.exceptions import is_transient_processing_error
+
+        with pytest.raises(ServiceError, match="HTTP Error 403") as raised:
+            self._download(
+                tmp_path,
+                [DownloadError("HTTP Error 403: Forbidden")] * 3
+                + [DownloadError("Requested format is not available")],
+            )
+        assert is_transient_processing_error(raised.value)
+
+    def test_other_errors_go_straight_to_the_video_file(self, tmp_path):
+        from yt_dlp.utils import DownloadError
+
+        download, _ = self._download(
+            tmp_path, [DownloadError("boom"), self._writes(VIDEO_INFO)]
         )
 
         formats = [c.args[0]["format"] for c in download.call_args_list]
         assert formats == ["bestaudio/best", "best"]
-        assert details["audio_only"] is False
-        assert not (tmp_path / "original.webm.part").exists()
 
     def test_audio_only_download(self, tmp_path):
         download, details = self._download(tmp_path, [self._writes(AUDIO_INFO)])
