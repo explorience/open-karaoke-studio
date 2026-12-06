@@ -27,5 +27,6 @@ colorlog>=6.0.0
 cachetools>=5.0.0
 ytmusicapi>=1.12.3
 syncedlyrics
+beautifulsoup4>=4.12
 pyacoustid
 langdetect

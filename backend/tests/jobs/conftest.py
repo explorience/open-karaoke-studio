@@ -66,6 +66,7 @@ def shift_check_queue():
     """
     with (
         patch("app.services.lyrics_option_service.find_options", return_value=[]),
+        patch("app.services.lyrics_web_search.brave_api_key", return_value=""),
         patch("app.jobs.lyrics_dispatch.queue_lyrics_shift_check") as queue_check,
     ):
         yield queue_check

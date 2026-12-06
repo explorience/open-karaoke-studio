@@ -122,6 +122,8 @@ All of these are described in `.env.example`:
 
 - `DISCOGS_TOKEN`: artist images.
 - `ACOUSTID_API_KEY`: audio fingerprinting, which helps match songs to the right metadata.
+- `BRAVE_SEARCH_API_KEY`: looks for lyrics on the web when no lyrics source has them. Off without
+  a key.
 - YouTube cookies (`./secrets/yt-cookies.txt`): needed only for age-restricted videos. Use a
   throwaway Google account.
 - `KARAOKE_SUBNET`, `KARAOKE_PROXY_IP`: the private Docker network, if the default clashes with

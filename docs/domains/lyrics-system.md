@@ -287,7 +287,8 @@ flowchart LR
 ```
 
 **Sources** ([lyrics_options.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_options.py)),
-asked in parallel with a 25 s limit; one that fails or is slow is logged and left out:
+asked in parallel with a 25 s limit (all but the web); one that fails or is slow is logged and
+left out:
 
 | Source | How it's found | Gives |
 |---|---|---|
@@ -295,6 +296,7 @@ asked in parallel with a 25 s limit; one that fails or is slow is logged and lef
 | LRCLIB | title, artist (and album, dropped if it hides every result) | up to 8 synced and 8 plain results, each with its length |
 | Musixmatch, NetEase, Megalobiz | syncedlyrics, one call per provider | synced |
 | Genius | syncedlyrics | plain |
+| The web | Brave Search, only when the song would otherwise get an AI transcript (see [below](#the-alignment-waterfall)) | plain |
 
 Musixmatch (no user token) and Genius (403) currently return nothing.
 
@@ -306,7 +308,7 @@ options are found. These three are never dropped by the found-step checks, only 
 is updated at each step, and each input is kept in the option's `signals`:
 
 - **Found:** a starting value by source (person 0.7, YouTube Music 0.6, LRCLIB and Musixmatch
-  0.5, stored 0.45, NetEase and Genius 0.35, Megalobiz 0.3, transcript 0.2), +0.1 for synced,
+  0.5, stored 0.45, NetEase and Genius 0.35, Megalobiz and the web 0.3, transcript 0.2), +0.1 for synced,
   +0.1 for a listed length within 3 s of our audio (+0.03 within 8 s). A listed length more than
   8 s off is another version: **dropped**. A source with no length (syncedlyrics) is checked one
   way only: a last lyric more than 5 s after our audio ends is dropped, an early one isn't
@@ -348,7 +350,9 @@ flowchart TB
     Cands --> Lang["Resolve language<br/><i>requested → song.language →<br/>first candidate's text (stored if p ≥ 0.9) →<br/>no lyrics: the singing (this run only) → 'en'</i>"]
     Lang --> Initial["Store top remote candidate<br/>into empty columns"]
     Initial --> Any{"any<br/>candidates?"}
-    Any -->|no| ASR["ASR transcript becomes the lyrics<br/><i>_run_asr_fallback</i>"]
+    Any -->|no| Web0{"transcribe, then search the web:<br/>lyrics that fit?"}
+    Web0 -->|yes| Retimed
+    Web0 -->|no| ASR["ASR transcript becomes the lyrics<br/><i>_run_asr_fallback</i>"]
     ASR --> ASRok["ok, source asr:*"]
     Any -->|yes| Model{"alignment model<br/>for language?"}
     Model -->|no: ja, zh, or unsupported| NoModel["no_alignment_model<br/><i>lines scroll, no words</i>"]
@@ -363,8 +367,10 @@ flowchart TB
     HasSynced -->|"only the song's own<br/>AI transcript"| PlainFound{"plain lyrics<br/>from a source?"}
     PlainFound -->|yes| RetimeF["Re-time those from ASR"] --> RT4{"fit?"}
     RT4 -->|yes| Retimed
-    RT4 -->|no| Loop
-    PlainFound -->|no| Loop
+    RT4 -->|no| Web1{"transcribe, then search the web:<br/>lyrics that fit?"}
+    PlainFound -->|no| Web1
+    Web1 -->|yes| Retimed
+    Web1 -->|no| Loop
     HasSynced -->|yes| Loop["Force-align every synced option<br/>most confident first, up to 8<br/><i>timing kept on each option</i>"]
     Loop --> Score{"any with mean score ≥ 0.3<br/>and words that read as<br/>the LRC?"}
     Score -->|yes| Winner["Most confident one wins<br/><i>score weighed with found confidence</i>"]
@@ -409,6 +415,21 @@ The rules behind those boxes:
   ones found are re-timed from ASR first. If one fits, it's shown and the **Lyrics by AI** flag
   clears. If none fits, the transcript is timed and stays. Either way the other stays an option.
 
+- **The web is searched before settling for an AI transcript**
+  ([lyrics_web_search.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_web_search.py)),
+  when `BRAVE_SEARCH_API_KEY` is set. One Brave search, then up to 8 of the pages are fetched.
+  - The transcript finds the lyrics in a page: the run of lines that best matches it, grown to the
+    rest of the page element those lines are in. No site has its own parser.
+  - At least 50% of the text's words must be heard in the singing, and at least 60% of the sung
+    words must be in the text, both in order. The first rejects other songs, the second snippets
+    and pages that write a repeated chorus once.
+  - Only text that passes becomes an option (`web`), since a plain option can go on screen before
+    it's timed. It's timed like other plain lyrics, from the same transcript.
+  - Only public web addresses are fetched, redirects included. Brave's terms don't allow storing
+    its results, so an option keeps the page's site name, not its address.
+  - Skipped for hand-picked lyrics, timing reports and languages with no alignment model. Any
+    failure leaves the transcript.
+
 - **Alignment hears the lead and backing vocals together.** Forced alignment, the offset sweep
   and the anchor offset estimate load `vocals.mp3` summed with `backing_vocals.mp3`
   (`load_sung_vocals` in [audio.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/audio.py)),
@@ -429,7 +450,7 @@ The rules behind those boxes:
   supplies timing. The stored words are always the candidate's, and a candidate needs ≥ 50% of
   its words matched to be used.
 - **ASR text replaces lyrics only when there were no usable candidates at all**, meaning no
-  lyrics anywhere or only rejected ones. Existing lyrics are never overwritten by a transcript.
+  lyrics anywhere (the web included) or only rejected ones. Existing lyrics are never overwritten by a transcript.
   Storing one sets `lyrics_from_transcript`, so guests see **Lyrics by AI** on the song's cards
   and a line under the lyrics while they sing. The flag is a column of its own because the
   `asr:*` `lyrics_source` doesn't last: re-timing a transcript stores it as `db:synced`, and

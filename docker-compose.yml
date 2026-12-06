@@ -120,6 +120,7 @@ services:
       - OMP_NUM_THREADS=1
       - DISCOGS_TOKEN=${DISCOGS_TOKEN}
       - ACOUSTID_API_KEY=${ACOUSTID_API_KEY}
+      - BRAVE_SEARCH_API_KEY=${BRAVE_SEARCH_API_KEY:-}
       - YTDLP_COOKIES_FILE=${YTDLP_COOKIES_FILE:-/app/secrets/yt-cookies.txt}
     depends_on:
       redis:

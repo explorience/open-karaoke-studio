@@ -605,6 +605,7 @@ def _retime_from_asr(
     language: str,
     reason: str,
     run_token: tuple | None = None,
+    transcription: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Time a lyrics candidate's own text from an ASR transcript of the vocals.
 
@@ -613,6 +614,7 @@ def _retime_from_asr(
     the stored words are always the candidate's. Candidates are tried best
     match first. Returns the stored result, or None when ASR is unavailable or
     no candidate matches the singing well enough, leaving the lyrics untimed.
+    A caller that already has the transcript passes it as `transcription`.
     """
     from app.db.database import get_db_session
     from app.repositories.song_repository import SongRepository
@@ -638,7 +640,7 @@ def _retime_from_asr(
         attempt_count=len(attempts),
     )
 
-    transcription = transcribe_lyrics_from_vocals(
+    transcription = transcription or transcribe_lyrics_from_vocals(
         vocals_path=vocals_path, language=language
     )
     if not transcription:
@@ -783,10 +785,13 @@ def _run_asr_fallback(
     fallback_reason: str,
     rejected_keys: Collection[str] = (),
     run_token: tuple | None = None,
+    find_real_lyrics: Callable[[Mapping[str, Any]], dict | None] | None = None,
 ) -> dict | None:
     """Store an ASR transcript as the lyrics.
 
     Only for songs with no lyrics, or only lyrics someone reported as wrong.
+    `find_real_lyrics` gets the transcript first; when it returns a result, it
+    stored lyrics itself and the transcript isn't.
     """
     from app.services.lyrics_transcription import transcribe_lyrics_from_vocals
 
@@ -811,6 +816,10 @@ def _run_asr_fallback(
             song_id, "lyrics_asr_fallback_unavailable", fallback_reason=fallback_reason
         )
         return None
+    if find_real_lyrics is not None:
+        found = find_real_lyrics(transcription)
+        if found is not None:
+            return found
 
     asr_provider = str(
         transcription.get("asr_provider")
@@ -851,6 +860,93 @@ def _run_asr_fallback(
         "asr_provider": asr_provider,
         "asr_model": asr_model,
     }
+
+
+def _try_web_lyrics(
+    song: SongData,
+    transcription: Mapping[str, Any],
+    *,
+    vocals_path: Path,
+    requested_language: str | None,
+    stored_language: str | None,
+    rejected_keys: Collection[str],
+    line_fixes: list,
+    run_token: tuple | None,
+    task_started_at: float,
+    queue_wait_ms: float | None,
+) -> dict[str, Any] | None:
+    """Look for the song's lyrics on the web and store them, timed.
+
+    The last try before its lyrics are an AI transcript. Only text that matches
+    the transcript becomes an option: a plain option can go on screen before
+    it's timed, so an unchecked web page must never be one. Returns the task's
+    result, or None when nothing was found or it couldn't be timed (it's then
+    still an option to switch to).
+    """
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services import lyrics_option_service as options_service
+    from app.services.lyrics_language import supports_word_alignment
+    from app.services.lyrics_web_search import find_web_lyrics
+
+    song_id = song["id"]
+    _update_lyrics_alignment_job(
+        song_id,
+        status=JobStatus.PROCESSING,
+        progress=60,
+        message="Looking for the lyrics on the web",
+    )
+    with get_db_session() as session:
+        db_song = SongRepository(session).fetch(song_id)
+        if db_song is None:
+            return None
+        query = options_service.song_search(db_song)
+    found = find_web_lyrics(query, transcription["alignment"]["words"], rejected_keys)
+    if not found:
+        return None
+
+    with get_db_session() as session:
+        db_song = _fetch_song_for_write(session, song_id, run_token)
+        if not db_song:
+            return None
+        options = options_service.merge_found(session, db_song, found)
+        session.commit()
+        texts = {item.content for item in found}
+        attempts = options_service.attempts_from_options(
+            [o for o in options if o.source == "web" and o.content in texts]
+        )
+    attempts = apply_fixes_to_attempts(attempts, line_fixes, rejected_keys)
+    if not attempts:
+        return None
+
+    # With no lyrics the language was a guess from the singing; now there's text.
+    language = _resolve_song_language(
+        song_id,
+        requested=requested_language,
+        stored=stored_language,
+        lyrics=attempts[0]["content"],
+        vocals_path=vocals_path,
+    )
+    if not supports_word_alignment(language):
+        return None
+    retimed = _retime_from_asr(
+        song_id,
+        attempts,
+        vocals_path=vocals_path,
+        language=language,
+        reason="web_search",
+        run_token=run_token,
+        transcription=transcription,
+    )
+    if not retimed:
+        return None
+    return _complete_retimed(
+        song_id,
+        retimed,
+        reason="web_search",
+        task_started_at=task_started_at,
+        queue_wait_ms=queue_wait_ms,
+    )
 
 
 def _load_song_lyrics_state(song_id: str) -> dict[str, Any] | None:
@@ -1701,6 +1797,7 @@ def _align_song_lyrics(
         attempts, state.get("line_fixes", []), rejected_keys
     )
     attempts_elapsed_ms = round((perf_counter() - attempts_started_at) * 1000, 1)
+    requested_language = language
     # Every attempt is the same song's words, so the first one's text decides.
     language = _resolve_song_language(
         song_id,
@@ -1768,11 +1865,41 @@ def _align_song_lyrics(
         ),
     )
 
+    from app.services.lyrics_language import supports_word_alignment
+    from app.services.lyrics_web_search import can_search_web
+
+    web_search = (
+        include_remote
+        and source != "synced"
+        and supports_word_alignment(language)
+        and can_search_web(song_data["title"], song_data["artist"])
+    )
+
+    def try_web_lyrics(transcription: Mapping[str, Any]) -> dict[str, Any] | None:
+        return _try_web_lyrics(
+            song_data,
+            transcription,
+            vocals_path=vocals_path,
+            requested_language=requested_language,
+            stored_language=stored_language,
+            rejected_keys=rejected_keys,
+            line_fixes=state.get("line_fixes", []),
+            run_token=run_token,
+            task_started_at=task_started_at,
+            queue_wait_ms=queue_wait_ms,
+        )
+
     if not attempts:
         logger.debug("align_song_lyrics: no lyrics available for song %s", song_id)
         log_lyrics_event(song_id, "lyrics_no_candidates")
         asr_result = _run_asr_fallback(
-            song_id, vocals_path, language, "no_candidates", rejected_keys, run_token
+            song_id,
+            vocals_path,
+            language,
+            "no_candidates",
+            rejected_keys,
+            run_token,
+            find_real_lyrics=try_web_lyrics if web_search else None,
         )
         if asr_result:
             return asr_result
@@ -1782,8 +1909,6 @@ def _align_song_lyrics(
             message="Lyrics alignment finished: no lyrics candidates found",
         )
         return {"status": "no_lyrics", "song_id": song_id}
-
-    from app.services.lyrics_language import supports_word_alignment
 
     if not supports_word_alignment(language):
         # The lyrics fetched above still scroll line by line.
@@ -1910,6 +2035,16 @@ def _align_song_lyrics(
                     task_started_at=task_started_at,
                     queue_wait_ms=queue_wait_ms,
                 )
+        # Web lyrics found before were just tried; searching would find them again.
+        if web_search and not any(a["source"].startswith("web:") for a in found_plain):
+            from app.services.lyrics_transcription import transcribe_lyrics_from_vocals
+
+            transcription = transcribe_lyrics_from_vocals(
+                vocals_path=vocals_path, language=language
+            )
+            web_result = try_web_lyrics(transcription) if transcription else None
+            if web_result:
+                return web_result
 
     best_result = None
     best_attempt = None

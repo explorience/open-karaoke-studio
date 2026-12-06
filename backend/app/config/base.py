@@ -64,6 +64,8 @@ class BaseConfig:
     # Third-party API Keys
     DISCOGS_TOKEN = os.environ.get("DISCOGS_TOKEN", "")
     ACOUSTID_API_KEY = os.environ.get("ACOUSTID_API_KEY", "")
+    # Web search for lyrics that no lyrics source has. Off when unset.
+    BRAVE_SEARCH_API_KEY = os.environ.get("BRAVE_SEARCH_API_KEY", "")
 
     # Netscape-format cookie file for yt-dlp (age-restricted / login-gated
     # videos). Disabled when unset.

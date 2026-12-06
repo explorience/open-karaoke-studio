@@ -12,6 +12,9 @@ another while the song plays.
 - LRCLIB: every result, each with the track length it lists.
 - syncedlyrics: one call per provider (Musixmatch, NetEase, Megalobiz synced;
   Genius plain), since one call stops at the first provider that answers.
+
+When none of them has lyrics, the alignment job looks on the open web
+(services/lyrics_web_search.py).
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ SOURCE_ORDER = (
     "netease",
     "megalobiz",
     "genius",
+    "web",
     "transcript",
 )
 
@@ -50,6 +54,7 @@ SOURCE_LABELS = {
     "netease": "NetEase",
     "megalobiz": "Megalobiz",
     "genius": "Genius",
+    "web": "Found on the web",
     "stored": "Saved lyrics",
     "transcript": "Written by AI",
     "person": "Added by someone",

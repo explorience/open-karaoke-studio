@@ -34,12 +34,12 @@ class LyricsOption(Base):
         String, ForeignKey("songs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # "youtube_music", "lrclib", "musixmatch", "netease", "megalobiz",
-    # "genius", "stored" (lyrics the song had before options existed),
+    # "genius", "web" (a page found by web search), "stored" (lyrics the song had before options existed),
     # "transcript" (AI transcript of the recording), "person" (pasted or
     # picked from search).
     source: Mapped[str] = mapped_column(String, nullable=False)
     # Who the source got it from ("LyricFind", "Musixmatch") or its id there
-    # (an LRCLIB record id).
+    # (an LRCLIB record id), or the web page's site.
     provider: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     # "synced" (LRC line times) or "plain"
     kind: Mapped[str] = mapped_column(String, nullable=False)

@@ -31,6 +31,7 @@ SOURCE_PRIOR = {
     "netease": 0.35,
     "genius": 0.35,
     "megalobiz": 0.3,
+    "web": 0.3,
     "transcript": 0.2,
 }
 DEFAULT_PRIOR = 0.3

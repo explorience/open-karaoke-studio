@@ -118,6 +118,8 @@ How it works: [Song & Library Metadata](/domains/song-library).
 - **Automatic Lyrics:**
   - Lyrics are fetched within seconds of adding, then timed word by word once the vocals are
     separated (see [Display Synced Lyrics](#display-synced-lyrics))
+  - When no lyrics source has the song, the web is searched (with a Brave Search key), and an AI
+    transcript is the last resort
 - **Background Processing:**
   - YouTube download via yt-dlp
   - AI vocal separation, always with the three-track engine from this screen
