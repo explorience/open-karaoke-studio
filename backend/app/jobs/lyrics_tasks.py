@@ -349,11 +349,30 @@ def _apply_offset_correction(
     beats the LRC as-is, stores the shifted LRC together with its word timings.
     Returns the sweep and final alignment on success, None when the LRC should
     be left alone.
+
+    The sweep can take minutes on a long song, so it stops when the song's
+    lyrics change (LyricsChangedDuringRun) or another song is waiting for its
+    lyrics (SweepInterrupted).
     """
-    from app.services.lyrics_offset import sweep_lrc_offset
+    from app.services.lyrics_offset import SweepInterrupted, sweep_lrc_offset
+
+    from .lyrics_dispatch import someone_is_waiting_for_lyrics
+
+    def lyrics_changed() -> bool:
+        return run_token is not None and _lyrics_changed_since(song_id, run_token)
 
     sweep_started_at = perf_counter()
-    sweep = sweep_lrc_offset(attempt["content"], vocals_path, language=language)
+    try:
+        sweep = sweep_lrc_offset(
+            attempt["content"],
+            vocals_path,
+            language=language,
+            should_stop=lambda: lyrics_changed() or someone_is_waiting_for_lyrics(),
+        )
+    except SweepInterrupted:
+        if lyrics_changed():
+            raise LyricsChangedDuringRun(song_id) from None
+        raise
     if sweep is None:
         log_lyrics_event(
             song_id, "lyrics_offset_sweep_failed", source=attempt["source"]
@@ -1200,9 +1219,13 @@ def align_song_lyrics(
     With `keep_working` (library runs), a song whose lyrics already work keeps
     them: the other options are found and timed, ready to switch to.
     `language` overrides the song's stored language for this run. If a person
-    saves or reports the lyrics while it runs, it stops before its next write
-    (or notices once it's done) and queues a fresh run with the new state.
+    saves or reports the lyrics while it runs, it stops at its next step or
+    write (or notices once it's done) and queues a fresh run with the new
+    state. A run down to its slow last resort makes way for a song waiting for
+    lyrics, and starts again on the low-priority queue.
     """
+    from app.services.lyrics_offset import SweepInterrupted
+
     from .lyrics_dispatch import alignment_is_still_wanted
 
     if not alignment_is_still_wanted(song_id, self.request.id):
@@ -1235,6 +1258,21 @@ def align_song_lyrics(
             message="Lyrics changed while aligning; starting again",
         )
         result = {"status": "superseded", "song_id": song_id}
+    except SweepInterrupted:
+        log_lyrics_event(song_id, "lyrics_run_made_way")
+        _complete_lyrics_alignment_job(
+            song_id,
+            status=JobStatus.COMPLETED,
+            message="Letting a waiting song go first; starting again after it",
+        )
+        _queue_run_again(
+            song_id,
+            include_remote=include_remote,
+            source=source,
+            language=language,
+            background=True,
+        )
+        return {"status": "made_way", "song_id": song_id}
     except Exception as exc:
         if is_cuda_out_of_memory(exc):
             return _retry_when_gpu_frees_up(self, song_id, exc)
@@ -1352,12 +1390,19 @@ def _lyrics_changed_since(song_id: str, run_token: tuple) -> bool:
         return song is not None and _lyrics_run_token(session, song) != run_token
 
 
-def _queue_fresh_run(
+def _stop_if_lyrics_changed(song_id: str, run_token: tuple) -> None:
+    """Called between slow steps, so a run nobody wants any more ends early."""
+    if _lyrics_changed_since(song_id, run_token):
+        raise LyricsChangedDuringRun(song_id)
+
+
+def _queue_run_again(
     song_id: str,
     *,
     include_remote: bool,
     source: Optional[str],
     language: Optional[str],
+    background: bool = False,
 ) -> None:
     from app.db.database import get_db_session
     from app.repositories.song_repository import SongRepository
@@ -1368,8 +1413,46 @@ def _queue_fresh_run(
         song = SongRepository(session).fetch(song_id)
         if song is not None:
             enqueue_song_alignment(
-                song, include_remote=include_remote, source=source, language=language
+                song,
+                include_remote=include_remote,
+                source=source,
+                language=language,
+                background=background,
             )
+
+
+def _picked_lyrics_are_timed(song_id: str) -> bool:
+    """Whether a person picked the lyrics on screen and their timing fits."""
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services.lyrics_repair import lyrics_work
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        return (
+            song is not None
+            and song.lyrics_hand_picked_at is not None
+            and lyrics_work(session, song)
+        )
+
+
+def _queue_fresh_run(
+    song_id: str,
+    *,
+    include_remote: bool,
+    source: Optional[str],
+    language: Optional[str],
+) -> None:
+    """Start over with the lyrics as they are now, unless someone switched to
+    an option that came with its timing: there's nothing left to do for those."""
+    if _picked_lyrics_are_timed(song_id):
+        log_lyrics_event(song_id, "lyrics_fresh_run_not_needed")
+        _save_word_timing_version(song_id, {"status": "ok"})
+        queue_vocal_range_if_ready(song_id)
+        return
+    _queue_run_again(
+        song_id, include_remote=include_remote, source=source, language=language
+    )
 
 
 def _align_one_attempt(
@@ -2058,6 +2141,7 @@ def _align_song_lyrics(
 
     with shared_alignment_inputs():
         for idx, attempt in enumerate(timed_attempts):
+            _stop_if_lyrics_changed(song_id, run_token)
             result = _align_one_attempt(
                 song_id,
                 attempt,
@@ -2272,6 +2356,7 @@ def _align_song_lyrics(
                 "errors": align_error_count,
             }
 
+        _stop_if_lyrics_changed(song_id, run_token)
         # The song has lyrics, so a transcript never replaces them; it can only time them.
         retimed = _retime_from_asr(
             song_id,

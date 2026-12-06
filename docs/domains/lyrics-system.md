@@ -278,7 +278,7 @@ screen; the song's lyrics columns stay the copy everything reads.
 
 ```mermaid
 flowchart LR
-    Search["find_options<br/><i>every source in parallel</i>"] --> Clean["clean: credit lines out,<br/>exact repeats merged"]
+    Search["find_options<br/><i>every source in parallel</i>"] --> Clean["clean: credit lines out,<br/>repeated lines written out,<br/>exact repeats merged"]
     Clean --> Found["found step<br/><i>source, synced, length vs our audio</i>"]
     Found -->|wrong length, too short,<br/>rejected words| Dropped["dropped / rejected<br/><i>kept, never shown</i>"]
     Found --> Timed["timed step<br/><i>alignment score, whole-song shift</i>"]
@@ -394,6 +394,11 @@ The rules behind those boxes:
   [lyrics_alignment.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_alignment.py)).
   Each option keeps its alignment, so switching to it later needs no GPU.
 
+- **The slow last resort makes way.** When no synced option passes, the run sweeps the best one
+  for a whole-song shift, which can take minutes on a long song. Before each alignment it checks
+  whether another song is waiting on the `lyrics` queue. If one is, the run ends there and starts
+  again on `lyrics_backfill`; the song keeps its line-timed lyrics on screen meanwhile.
+
 - **The whole-song shift check comes after the lyrics are stored.** It takes about 25 alignments,
   so it's its own task, `check_song_lyrics_shift` in
   [lrc_offset_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lrc_offset_tasks.py),
@@ -484,7 +489,9 @@ ASR. Every write in the task goes through `_fetch_song_for_write`, which compare
 against the one taken at the start. The token is `(lyrics_hand_picked_at, [(report id,
 report_count)…], [(line fix id, new text)…])`, so a line fixed mid-run starts the run again. If it changed, the task raises `LyricsChangedDuringRun`, stops without writing,
 and queues a fresh run with the same arguments. A change that lands after the last write is caught
-by a final `_lyrics_changed_since` check, which also queues a fresh run.
+by a final `_lyrics_changed_since` check, which also queues a fresh run. The run also looks before
+each option it aligns, during the offset sweep and before re-timing, so it ends early once someone
+picks other lyrics. No fresh run is queued when they picked an option whose timing already fits.
 
 ### A full GPU: wait and retry
 
