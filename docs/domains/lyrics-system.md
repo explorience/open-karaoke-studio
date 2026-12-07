@@ -176,7 +176,7 @@ Reading it by layer:
   "lyrics_attempt": 1,
   "offset_applied": -3.5,
   "retimed_from": "plain", "retimed_by": "asr:whisperx", "retime_match_ratio": 0.83,
-  "fallback_reason": "no_candidates", "asr_provider": "whisperx", "asr_model": "small"
+  "fallback_reason": "no_candidates", "asr_provider": "whisperx", "asr_model": "large-v3-turbo"
 }
 ```
 
@@ -460,6 +460,12 @@ The rules behind those boxes:
   over. A phrase written 6 or more times in a row that scores under 0.2 against the audio counts
   as a loop (sung repeats score about 0.45 or more). Whisper's segments with a loop in them are
   transcribed again on the lead vocal alone. Words that loop there too are left out.
+- **Two models listen on a GPU.** Transcription uses faster-whisper `large-v3-turbo`, which
+  mishears about a third fewer words than `small` but sometimes skips up to half a minute of
+  singing. Where it has no word for 6 seconds or more, `small` listens too, and its words are
+  used there if it heard at least 4. Without a GPU, or on a card under 6 GB, `small` transcribes
+  alone. Turbo takes 4 chunks at once and peaks at up to 4.6 GB of GPU memory. Each
+  model leaves the card before the next one loads, and nothing is kept between songs.
 - **Forced alignment only works on synced text.** WhisperX's aligner searches for each line's
   words in the window between its LRC timestamp and the next one
   ([lyrics_alignment.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_alignment.py) `_lrc_lines_to_segments`).
@@ -896,7 +902,7 @@ per-song work in [lyrics_heard_tasks.py](https://github.com/spencerfrost/open-ka
 ```mermaid
 flowchart LR
     Listen["transcribe the vocals<br/><i>kept on the song</i>"] --> Share{"share of heard words<br/>on screen within 1 s"}
-    Share -->|"80% or more"| Good["good<br/><i>left alone</i>"]
+    Share -->|"85% or more"| Good["good<br/><i>left alone</i>"]
     Share -->|less| Try["search for other copies, then try each<br/>as found, moved, and<br/>timed from the recording"]
     Try --> Better{"one clearly better?"}
     Better -->|no| Song{"another song's lyrics?"}
@@ -1122,7 +1128,7 @@ When a song's lyrics look wrong, grep that file for the song id first. A full GP
 [ingestion](./ingestion-pipeline.md)).
 
 Model choices are constants at the top of `lyrics_transcription.py`: WhisperX with faster-whisper
-`small`, or `qwen3` with the Qwen3 ASR and forced-aligner models. The device is picked
+`large-v3-turbo` and `small` (`small` alone without a GPU), or `qwen3` with the Qwen3 ASR and forced-aligner models. The device is picked
 automatically (CUDA when available). The benchmark and experiment scripts pass `provider`,
 `model_name` and `device` to try others. Hugging Face models cache in the standard
 `~/.cache/huggingface` (the `hf_cache` volume in the prod Celery container).

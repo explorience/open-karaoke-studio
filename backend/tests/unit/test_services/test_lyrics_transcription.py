@@ -263,3 +263,69 @@ def test_repeats_that_are_sung_stay(sung):
     assert transcribe.call_count == 1
     assert result is not None
     assert result["alignment"]["word_count"] == 3 + len(sung["words"])
+
+
+def _transcribe_on_gpu(turbo, small, *, room=True):
+    """Transcribe on a GPU, each model hearing its own segments."""
+    module = "app.services.lyrics_transcription"
+    heard = {"large-v3-turbo": turbo, "small": small}
+    asked = []
+
+    def hear(*, model_name, batch_size, **_):
+        asked.append((model_name, batch_size))
+        segments = heard[model_name]
+        return None if segments is None else (segments, "en")
+
+    with (
+        patch(f"{module}.log_lyrics_event"),
+        patch(f"{module}._has_room_for_turbo", return_value=room),
+        patch(f"{module}._hear_with_whisperx", side_effect=hear),
+    ):
+        result = transcribe_lyrics_from_vocals(Path("s1/vocals.mp3"), device="cuda")
+    assert result is not None
+    return result, asked
+
+
+def test_singing_the_turbo_model_skipped_comes_from_the_small_one():
+    # One segment, with the skipped passage in the middle of it.
+    first, last = _segment("Talk to me", 1.0, 4.0), _segment("Come on home", 30.0, 33.0)
+    first["words"][-1]["end"] = 29.0  # held over what was skipped
+    turbo = [{**first, "end": 33.0, "words": first["words"] + last["words"]}]
+    small = [
+        _segment("Walk to me", 1.0, 4.0),
+        _segment("Tell me what you want", 10.0, 15.0),
+        _segment("Come on hole", 30.0, 33.0),
+    ]
+
+    result, asked = _transcribe_on_gpu(turbo, small)
+
+    assert asked == [("large-v3-turbo", 4), ("small", 16)]
+    assert result["plain_lyrics"].splitlines() == [
+        "Talk to me",
+        "Tell me what you want",
+        "Come on home",
+    ]
+    words = result["alignment"]["words"]
+    assert all(a["end"] <= b["start"] for a, b in zip(words, words[1:]))
+    assert result["asr_model"] == "large-v3-turbo"
+
+
+def test_a_few_stray_words_are_not_skipped_singing():
+    turbo = [_segment("Talk to me", 1.0, 4.0)]
+    result, _ = _transcribe_on_gpu(turbo, [_segment("Thank you", 20.0, 21.0)])
+    assert result["plain_lyrics"] == "Talk to me"
+
+
+def test_a_segment_without_word_times_is_not_a_silence():
+    turbo = [_segment("Talk to me", 1.0, 25.0, timed=False)]
+    small = [_segment("Walk to me my dear", 8.0, 12.0)]
+    result, _ = _transcribe_on_gpu(turbo, small)
+    assert result["plain_lyrics"] == "Talk to me"
+
+
+def test_the_small_model_transcribes_when_the_turbo_one_fails_or_does_not_fit():
+    small = [_segment("Talk to me", 1.0, 4.0)]
+    result, _ = _transcribe_on_gpu(None, small)
+    assert (result["plain_lyrics"], result["asr_model"]) == ("Talk to me", "small")
+    _, asked = _transcribe_on_gpu(None, small, room=False)
+    assert asked == [("small", 16)]

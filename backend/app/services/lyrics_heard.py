@@ -55,7 +55,9 @@ ON_TIME_SECONDS = 1.0
 MIN_HEARD_WORDS = 30
 
 # Lyrics with at least this share on time are left alone without looking further.
-GOOD_SHARE = 0.80
+# Set for the turbo model's transcripts: at 0.80, a third of lyrics missing a
+# tenth of the song passed.
+GOOD_SHARE = 0.85
 # What another copy must gain to replace the lyrics on screen. Words timed from
 # the transcript have a head start on this measure, so they must gain more.
 MIN_GAIN = 0.10
