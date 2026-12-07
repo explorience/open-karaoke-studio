@@ -2,6 +2,7 @@ from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 from app.services.lyrics_transcription import (
@@ -184,3 +185,81 @@ def test_whisper_hears_the_lead_and_backing_vocals_together():
     assert align.call_args.args[0][0]["text"] == "Ooo"
     assert result is not None
     assert result["plain_lyrics"] == "Ooo"
+
+
+def _transcribe(heard, aligned):
+    """Transcribe with Whisper and the aligner each giving their next answer."""
+    module = "app.services.lyrics_transcription"
+    with (
+        patch(f"{module}.log_lyrics_event"),
+        patch(f"{module}.load_sung_vocals_16k", return_value="mix"),
+        patch(f"{module}._load_lead_vocals_16k", return_value=np.arange(60 * 16000)),
+        patch("whisperx.load_model") as load_model,
+        patch("whisperx.load_align_model", return_value=(None, None)),
+        patch("whisperx.align", side_effect=[{"segments": s} for s in aligned]),
+    ):
+        transcribe = load_model.return_value.transcribe
+        transcribe.side_effect = [{"segments": s, "language": "en"} for s in heard]
+        result = transcribe_lyrics_from_vocals(Path("s1/vocals.mp3"), device="cpu")
+    return result, transcribe
+
+
+def _segment(text, start, end, score=0.8, timed=True):
+    texts = text.split()
+    step = (end - start) / len(texts)
+    words = [
+        _word(word, start + i * step, start + (i + 1) * step, score)
+        for i, word in enumerate(texts)
+    ]
+    return {"start": start, "end": end, "text": text, "words": words if timed else []}
+
+
+VERSE = _segment("Talk to me", 1.0, 4.0)
+LOOP = "Diamonds " * 40
+
+
+@pytest.mark.parametrize("timed", [True, False])
+def test_a_loop_is_heard_again_on_the_lead_alone(timed):
+    loop = _segment(LOOP, 10.0, 30.0, score=0.04, timed=timed)
+    again = _segment("Diamonds I don't mean rhinestones", 2.0, 8.0)
+    placed = _segment("Diamonds I don't mean rhinestones", 12.0, 18.0)
+
+    result, transcribe = _transcribe(
+        heard=[[VERSE, loop], [again]], aligned=[[VERSE, loop], [VERSE, placed]]
+    )
+
+    clip = transcribe.call_args_list[1].args[0]
+    assert (clip[0], len(clip)) == (10 * 16000, 20 * 16000)
+    assert result is not None
+    assert result["synced_lyrics"].splitlines() == [
+        "[00:01.00]Talk to me",
+        "[00:12.00]Diamonds I don't mean rhinestones",
+    ]
+
+
+@pytest.mark.parametrize("timed", [True, False])
+def test_a_stretch_that_loops_on_the_lead_too_is_left_blank(timed):
+    loop = _segment(LOOP, 10.0, 30.0, score=0.04, timed=timed)
+
+    result, _ = _transcribe(
+        heard=[[VERSE, loop], [loop]], aligned=[[VERSE, loop], [VERSE, loop]]
+    )
+
+    assert result is not None
+    assert result["plain_lyrics"] == "Talk to me"
+
+
+@pytest.mark.parametrize(
+    "sung",
+    [
+        _segment("No " * 17, 10.0, 30.0, score=0.9),
+        _segment("Won't you tag along " * 10, 10.0, 50.0, score=0.45),
+        _segment("Oh oh oh", 10.0, 12.0, score=0.05),
+    ],
+)
+def test_repeats_that_are_sung_stay(sung):
+    result, transcribe = _transcribe(heard=[[VERSE, sung]], aligned=[[VERSE, sung]])
+
+    assert transcribe.call_count == 1
+    assert result is not None
+    assert result["alignment"]["word_count"] == 3 + len(sung["words"])

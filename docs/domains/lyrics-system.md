@@ -444,6 +444,10 @@ The rules behind those boxes:
   to `vocals.mp3`. Where
   the backing stem is mostly echoes and doubles of the lead (a heavily delayed vocal, such as
   Grimes' Delicate Weapon), the mix can pull a line's words late or early.
+- **Whisper loops are heard again.** Whisper can get stuck and write one word or phrase over and
+  over. A phrase written 6 or more times in a row that scores under 0.2 against the audio counts
+  as a loop (sung repeats score about 0.45 or more). Whisper's segments with a loop in them are
+  transcribed again on the lead vocal alone. Words that loop there too are left out.
 - **Forced alignment only works on synced text.** WhisperX's aligner searches for each line's
   words in the window between its LRC timestamp and the next one
   ([lyrics_alignment.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_alignment.py) `_lrc_lines_to_segments`).

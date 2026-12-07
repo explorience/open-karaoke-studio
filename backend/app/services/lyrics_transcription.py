@@ -7,6 +7,9 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any, Literal, TypedDict
 
+import numpy as np
+
+from app.services.audio import load_vocals
 from app.services.gpu_idle_cleanup import begin_gpu_activity, end_gpu_activity
 from app.services.gpu_memory import is_cuda_out_of_memory
 from app.services.lyrics_alignment import (
@@ -35,6 +38,13 @@ QWEN_MAX_NEW_TOKENS = 1024
 _HELD_SOUND_RE = re.compile(r"([^\W\d_]{1,4}?)\1{3,}", re.IGNORECASE)
 
 
+# Whisper can get stuck and write one word or phrase over and over. Real repeats
+# are heard in the audio ("No" 17 times scores 0.90); a loop isn't (0.04).
+LOOP_MIN_REPEATS = 6
+LOOP_MAX_PHRASE_WORDS = 8
+LOOP_MAX_MEAN_SCORE = 0.2
+
+
 class TranscribedLyricsResult(TypedDict):
     plain_lyrics: str
     synced_lyrics: str
@@ -58,6 +68,132 @@ def _shorten_held_sounds(text: str) -> str:
     which no screen fits and the aligner can't time.
     """
     return _HELD_SOUND_RE.sub(lambda match: match[0][: 3 * len(match[1])], text)
+
+
+class _HeardWord(TypedDict):
+    segment: int
+    # Position in the segment's words, or in its text when it has none.
+    position: int
+    token: str
+    time: float
+    score: float
+
+
+def _heard_words(segments: list[dict[str, Any]]) -> list[_HeardWord]:
+    """Every word of the aligned segments. Ones the aligner couldn't time score 0."""
+    heard: list[_HeardWord] = []
+    for index, segment in enumerate(segments):
+        start = _coerce_float(segment.get("start")) or 0.0
+        end = _coerce_float(segment.get("end")) or start
+        words = segment.get("words") or [
+            {"word": word} for word in str(segment.get("text", "")).split()
+        ]
+        for position, word in enumerate(words):
+            token = re.sub(r"[\W_]+", "", str(word.get("word", "")).lower())
+            if not token:
+                continue
+            word_start = _coerce_float(word.get("start"))
+            word_end = _coerce_float(word.get("end"))
+            timed = word_start is not None and word_end is not None
+            heard.append(
+                {
+                    "segment": index,
+                    "position": position,
+                    "token": token,
+                    "time": (
+                        (word_start + word_end) / 2
+                        if word_start is not None and word_end is not None
+                        else (start + end) / 2
+                    ),
+                    "score": (_coerce_float(word.get("score")) or 0.0) if timed else 0,
+                }
+            )
+    return heard
+
+
+def _looped_words(segments: list[dict[str, Any]]) -> list[_HeardWord]:
+    """Words Whisper wrote over and over that the audio doesn't back up."""
+    heard = _heard_words(segments)
+    tokens = [word["token"] for word in heard]
+    looped: list[_HeardWord] = []
+    first = 0
+    while first < len(heard):
+        longest = first
+        for size in range(1, LOOP_MAX_PHRASE_WORDS + 1):
+            last = first + size
+            while last < len(heard) and tokens[last] == tokens[last - size]:
+                last += 1
+            if (last - first) // size >= LOOP_MIN_REPEATS:
+                longest = max(longest, last)
+        run = heard[first:longest]
+        if run and sum(word["score"] for word in run) / len(run) < LOOP_MAX_MEAN_SCORE:
+            looped.extend(run)
+        first = max(longest, first + 1)
+    return looped
+
+
+def _without_looped_words(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    looped = {(word["segment"], word["position"]) for word in _looped_words(segments)}
+    kept: list[dict[str, Any]] = []
+    for index, segment in enumerate(segments):
+        if not any(segment_index == index for segment_index, _ in looped):
+            kept.append(segment)
+            continue
+        words = segment.get("words") or []
+        parts = words or str(segment.get("text", "")).split()
+        left = [part for i, part in enumerate(parts) if (index, i) not in looped]
+        if not left:
+            continue
+        if words:
+            text = _clean_segment_text([str(word.get("word", "")) for word in left])
+            start = next((w["start"] for w in left if "start" in w), segment["start"])
+            kept.append({**segment, "words": left, "text": text, "start": start})
+        else:
+            kept.append({**segment, "text": " ".join(left)})
+    return kept
+
+
+def _load_lead_vocals_16k(vocals_path: Path) -> np.ndarray:
+    import librosa
+
+    lead, sample_rate = load_vocals(vocals_path)
+    return librosa.resample(lead, orig_sr=sample_rate, target_sr=16000).astype(
+        np.float32
+    )
+
+
+def _hear_loops_again(
+    raw_segments: list[dict[str, Any]],
+    looped: list[_HeardWord],
+    lead: np.ndarray,
+    model: Any,
+    *,
+    batch_size: int,
+    language: str | None,
+) -> list[dict[str, Any]]:
+    """Whisper's segments, with the ones it looped in heard again on the lead alone."""
+    segments: list[dict[str, Any]] = []
+    for segment in raw_segments:
+        start, end = float(segment["start"]), float(segment["end"])
+        if not any(start <= word["time"] <= end for word in looped):
+            segments.append(segment)
+            continue
+        clip = lead[int(start * 16000) : int(end * 16000)]
+        if not len(clip):
+            continue
+        again = model.transcribe(
+            clip, batch_size=batch_size, language=language, task="transcribe"
+        )
+        segments.extend(
+            {
+                **part,
+                "start": part["start"] + start,
+                "end": min(part["end"] + start, end),
+                "text": _shorten_held_sounds(str(part.get("text", ""))),
+            }
+            for part in again.get("segments", [])
+        )
+    return segments
 
 
 def _resolve_asr_provider(provider: str | None) -> ASRProvider:
@@ -444,14 +580,38 @@ def _transcribe_with_whisperx(
         model_a, metadata = whisperx.load_align_model(
             language_code=align_language, device=resolved_device
         )
-        aligned_result = whisperx.align(
-            raw_segments,
-            model_a,
-            metadata,
-            audio,
-            resolved_device,
-            return_char_alignments=False,
-        )
+
+        def align(segments: list[dict[str, Any]]) -> dict[str, Any]:
+            return whisperx.align(
+                segments,
+                model_a,
+                metadata,
+                audio,
+                resolved_device,
+                return_char_alignments=False,
+            )
+
+        aligned_result = align(raw_segments)
+        looped = _looped_words(aligned_result.get("segments", []))
+        if looped:
+            raw_segments = _hear_loops_again(
+                raw_segments,
+                looped,
+                _load_lead_vocals_16k(vocals_path),
+                model,
+                batch_size=batch_size,
+                language=align_language,
+            )
+            aligned_result = align(raw_segments) if raw_segments else {}
+            # A stretch that loops on the lead too is left blank.
+            raw_segments = _without_looped_words(aligned_result.get("segments", []))
+            aligned_result = {"segments": raw_segments}
+            log_lyrics_event(
+                song_id,
+                "lyrics_asr_loop_heard_again",
+                provider="whisperx",
+                looped_word_count=len(looped),
+            )
         log_lyrics_event(
             song_id,
             "lyrics_asr_align_finished",
