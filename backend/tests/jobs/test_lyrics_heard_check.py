@@ -11,7 +11,7 @@ import pytest
 from celery.exceptions import Retry
 
 from app.db.database import SessionLocal
-from app.db.models import DbSong, LyricsOption
+from app.db.models import DbSong, LyricsOption, LyricsReport
 from app.jobs.lrc_offset_tasks import SongOnStage
 from app.jobs.lyrics_heard_tasks import check_lyrics_heard, check_song_lyrics_heard
 from app.services import lyrics_heard
@@ -264,3 +264,65 @@ def test_too_little_heard_says_nothing(song, listening):
     after = _read()
     assert after["lrc"] == LATE
     assert not after["missing"]
+
+
+OTHER = "\n".join(
+    f"[00:{10 + 4 * i}.00]electric{i} city{i} under{i} thunder{i}" for i in range(10)
+)
+
+
+def _song_rows(model):
+    with SessionLocal() as session:
+        return session.query(model).filter_by(song_id=SONG_ID).all()
+
+
+@pytest.fixture
+def realign():
+    with patch("app.jobs.lyrics_dispatch.enqueue_song_alignment") as mock:
+        yield mock
+
+
+def test_another_songs_lyrics_are_rejected_and_looked_for_again(
+    song, listening, realign, monkeypatch
+):
+    monkeypatch.setattr(lyrics_heard, "WRONG_SONG_MIN_PHRASES", 20)
+    _set_song(synced_lyrics=OTHER, word_synced_lyrics=json.dumps(_align(OTHER)))
+    assert check_lyrics_heard(SONG_ID) == "wrong_song"
+    reports = _song_rows(LyricsReport)
+    assert [(r.kind, r.reporter_name) for r in reports] == [("words", "Lyrics check")]
+    assert reports[0].reported_synced_lyrics == OTHER
+    assert realign.call_args.kwargs == {"include_remote": True, "background": True}
+    # Nothing is taken off the screen until there's something to replace it.
+    assert _read()["lrc"] == OTHER
+    assert check_lyrics_heard(SONG_ID) == "checked"
+
+
+def test_another_songs_lyrics_wait_for_the_stage_too(
+    song, listening, realign, monkeypatch
+):
+    monkeypatch.setattr(lyrics_heard, "WRONG_SONG_MIN_PHRASES", 20)
+    _set_song(synced_lyrics=OTHER, word_synced_lyrics=json.dumps(_align(OTHER)))
+    with patch("app.jobs.lrc_offset_tasks._song_is_on_stage", return_value=True):
+        with pytest.raises(SongOnStage):
+            check_lyrics_heard(SONG_ID)
+    assert _song_rows(LyricsReport) == []
+    realign.assert_not_called()
+
+
+def test_a_new_version_doesnt_try_the_same_copies_again(song, realign):
+    _set_song(synced_lyrics=OTHER, word_synced_lyrics=json.dumps(_align(OTHER)))
+    assert check_lyrics_heard(SONG_ID) == "no_better"
+    _set_song(lyrics_heard_version=lyrics_heard.LYRICS_HEARD_VERSION - 1)
+    assert _read()["missing"]
+    with patch("app.services.lyrics_option_service.find_options") as search:
+        assert check_lyrics_heard(SONG_ID) == "no_better"
+    search.assert_not_called()
+    assert not _read()["missing"]
+
+
+def test_web_lyrics_were_checked_when_found(song, listening):
+    payload = {**_align(LATE), "lyrics_source": "web:12"}
+    _set_song(word_synced_lyrics=json.dumps(payload))
+    assert check_lyrics_heard(SONG_ID) == "web"
+    listening.assert_not_called()
+    assert not _read()["missing"]

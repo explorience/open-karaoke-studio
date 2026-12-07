@@ -899,7 +899,9 @@ flowchart LR
     Share -->|"80% or more"| Good["good<br/><i>left alone</i>"]
     Share -->|less| Try["search for other copies, then try each<br/>as found, moved, and<br/>timed from the recording"]
     Try --> Better{"one clearly better?"}
-    Better -->|no| Keep["no_better<br/><i>left alone</i>"]
+    Better -->|no| Song{"another song's lyrics?"}
+    Song -->|no| Keep["no_better<br/><i>left alone</i>"]
+    Song -->|yes| Wrong["wrong_song<br/><i>rejected: lyrics sites,<br/>then the web, then AI</i>"]
     Better -->|yes| Switch["switched<br/><i>old lyrics stay an option</i>"]
 ```
 
@@ -908,18 +910,30 @@ flowchart LR
   than 30 such words the job can't tell and changes nothing.
 - **Clearly better** means at least 10 points more of the heard words on time (15 when the times
   were worked out from the same transcript), and at least 40% in all. The copy's alignment score
-  and the share of its own words that are sung may each drop by 0.05 at most, so extra words
-  nobody sings don't win.
+  and the share of its own words that are sung may each drop by 0.05, or by two thirds of what it
+  gains if that's more. So fuller lyrics beat ones missing whole verses, and extra words nobody
+  sings don't win.
+- **Another song's lyrics are rejected.** When at most 15% is on time, no copy is better, and the
+  text shares about none of the transcript's three-word phrases and few of its longer words, the
+  lyrics belong to another song. So do mostly Japanese, Chinese or Korean lyrics on a song sung in
+  another language. The check then does what **Wrong words** does: it files a report (from "Lyrics
+  check", which an admin can undo) and queues the song to have its lyrics looked for again. Only
+  words are compared, so lyrics that are just out of sync aren't rejected. A short or unsure
+  transcript rejects nothing.
+- **Every word gets a time.** The aligner sometimes leaves out a line it can't place. Its words go
+  between their neighbours, so the copy isn't lost over one line.
 - **Written line times are preferred.** Between copies that do about as well, one as found beats a
   moved one, and that beats times worked out from the recording.
 - **A copy dropped for its length is tried too.** The length is a guess at whether it's the same
   recording; here it's measured.
 - **Nothing is lost.** The replaced lyrics stay an option with the timing they had. A moved or
   re-timed copy is an option of its own, labelled "Timed from the recording".
-- **Left alone:** lyrics people picked, AI transcripts, and a song on stage (the next run takes it).
+- **Left alone:** lyrics people picked, AI transcripts, lyrics from a web page (checked when they were
+  found), and a song on stage (the next run takes it).
 - **Stored** as `songs.lyrics_heard` (JSON: the transcript, what was decided and the numbers), with
   `lyrics_heard_version` and `lyrics_heard_lrc_md5`. `missing` checks songs never checked or whose
-  lyrics changed since; `all` checks every song. Neither transcribes the same vocals file twice.
+  lyrics changed since; `all` checks every song. Neither transcribes the same vocals file twice. After a
+  version change, a song whose copies still don't pass isn't searched for again.
 
 ### Long lyric lines job
 

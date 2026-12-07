@@ -31,6 +31,8 @@ from .lrc_offset_tasks import (
 
 logger = get_task_logger(__name__)
 
+# Who reports of another song's lyrics are from, on the reports page.
+REPORTER_NAME = "Lyrics check"
 # Lyrics copies tried per song, most confident first.
 MAX_COPIES = 8
 # A text with fewer of its words heard than this isn't timed from the recording.
@@ -92,7 +94,7 @@ def build_copies(
                 source=str(text["source"]),
                 how=how,
                 lrc=lrc,
-                alignment=alignment,
+                alignment=lyrics_heard.with_every_word(alignment, lrc),
                 prior=float(text.get("found_confidence") or 0.5),
                 option_id=text.get("option_id"),
                 shift=shift,
@@ -147,11 +149,22 @@ def _load(song_id: str) -> Optional[dict[str, Any]]:
             "payload": song.word_synced_lyrics,
             "language": song.language or "en",
             "layer": lyrics_heard.read_layer(song),
+            "same_lyrics": lrc_md5(song.synced_lyrics) == song.lyrics_heard_lrc_md5,
             "current": lyrics_heard.is_current(
                 song.synced_lyrics, song.lyrics_heard_version, song.lyrics_heard_lrc_md5
             ),
             "run_token": _lyrics_run_token(session, song),
+            # Checked against a transcript, and timed from it, when found.
+            "from_web": parse_source(song.word_synced_lyrics) == "web",
         }
+
+
+def parse_source(word_synced_lyrics: Any) -> str:
+    """Which source the lyrics with this word timing came from, e.g. "lrclib"."""
+    from app.services.lyrics_option_service import parse_alignment
+
+    payload = parse_alignment(word_synced_lyrics) or {}
+    return str(payload.get("lyrics_source") or "").split(":")[0]
 
 
 def _save(song_id: str, layer: dict[str, Any], checked_lrc: Optional[str]) -> None:
@@ -189,7 +202,9 @@ def _other_copies(song_id: str) -> list[dict[str, Any]]:
             for option in LyricsOptionRepository(session).for_song(song_id)
             if option.status == "dropped" and option.drop_reason in LENGTH_DROP_REASONS
         ]
-    attempts = [a for a in attempts if not a["source"].startswith("transcript:")]
+    attempts = [
+        a for a in attempts if a["source"].split(":")[0] not in {"transcript", "web"}
+    ]
     return apply_fixes_to_attempts(
         attempts, state["line_fixes"], state["rejected_keys"]
     )[:MAX_COPIES]
@@ -251,6 +266,69 @@ def _switch(song_id: str, copy: Copy, measured_lrc: str, run_token: tuple) -> bo
     return True
 
 
+def _reject_another_songs_lyrics(
+    song_id: str, words: Sequence[dict[str, Any]], measured_lrc: str, run_token: tuple
+) -> None:
+    """Do what reporting Wrong words does, for lyrics that are another song's.
+
+    They and every other copy that isn't this song are rejected, and the
+    song's lyrics are looked for again: on lyrics sites, then the web, then
+    written by AI. The report is listed with the others and can be undone.
+    """
+    from app.db.database import get_db_session
+    from app.repositories.lyrics_option_repository import LyricsOptionRepository
+    from app.repositories.lyrics_report_repository import LyricsReportRepository
+    from app.services.lyrics_retiming import shown_lyrics_key
+
+    from .lyrics_dispatch import enqueue_song_alignment
+    from .lyrics_tasks import LyricsChangedDuringRun, _fetch_song_for_write
+
+    _not_on_stage(song_id)
+    with get_db_session() as session:
+        song: Any = _fetch_song_for_write(session, song_id, run_token)
+        if song is None or song.synced_lyrics != measured_lrc:
+            raise LyricsChangedDuringRun(song_id)
+        plain = song.plain_lyrics
+        wrong: dict[str, tuple[Optional[str], Optional[str]]] = {}
+        key = shown_lyrics_key(song.synced_lyrics, plain)
+        if key:
+            wrong[key] = (song.synced_lyrics, plain)
+        copies: list[tuple[str, Any]] = [
+            (str(option.content), option.kind)
+            for option in LyricsOptionRepository(session).for_song(song_id)
+            if option.source not in {"transcript", "web"}
+        ]
+        if plain:
+            copies.append((str(plain), "plain"))
+        for content, kind in copies:
+            key = shown_lyrics_key(
+                content if kind == "synced" else None,
+                content if kind == "plain" else None,
+            )
+            if (
+                key
+                and key not in wrong
+                and lyrics_heard.is_another_song(content, kind, words)
+            ):
+                wrong[key] = (content, None) if kind == "synced" else (None, content)
+        reports = LyricsReportRepository(session)
+        # The lyrics on screen last, so their report is the newest.
+        for key, (synced, plain_text) in reversed(wrong.items()):
+            reports.report(
+                song_id=song_id,
+                kind="words",
+                words_key=key,
+                reporter_name=REPORTER_NAME,
+                user_id=None,
+                session_id=None,
+                synced_lyrics=synced,
+                plain_lyrics=plain_text,
+                lyrics_from_transcript=False,
+            )
+        session.refresh(song)
+        enqueue_song_alignment(song, include_remote=True, background=True)
+
+
 def check_lyrics_heard(
     song_id: str,
     *,
@@ -260,8 +338,10 @@ def check_lyrics_heard(
 ) -> str:
     """Compare the song's lyrics with the singing; switch if a copy is clearly better.
 
-    Returns "good", "switched", "no_better", "cant_tell" (too little heard, or
-    a language that can't be timed), "skipped" (hand-picked, an AI transcript,
+    Returns "good", "switched", "no_better", "wrong_song" (they're another
+    song's: rejected, and being looked for again), "web" (checked when they
+    were found), "cant_tell" (too little heard, or a language that can't be
+    timed), "skipped" (hand-picked, an AI transcript,
     no synced lyrics, or being aligned now), "checked" (already done; `again`
     does it anyway), "no_audio", "changed" or "error". Raises SongOnStage when
     a better copy is waiting for the song to finish, and SweepInterrupted when
@@ -308,6 +388,9 @@ def check_lyrics_heard(
         _save(song_id, {**layer, "outcome": outcome, **found}, lrc)
         return outcome
 
+    if inputs["from_web"]:
+        layer["words"] = inputs["layer"].get("words") or []
+        return finish("web")
     if not supports_word_alignment(language):
         return finish("cant_tell")
     if words is None:
@@ -328,7 +411,8 @@ def check_lyrics_heard(
     layer["words"] = [
         [w["word"], round(w["start"], 2), round(w["score"], 2)] for w in words
     ]
-    _save(song_id, layer, None)
+    if inputs["layer"].get("vocals") != key:
+        _save(song_id, layer, None)
 
     heard = lyrics_heard.clearly_heard(words)
     if len(heard) < lyrics_heard.MIN_HEARD_WORDS:
@@ -341,6 +425,28 @@ def check_lyrics_heard(
     now = lyrics_heard.measure(Copy("now", "as_found", lrc, alignment or {}), heard)
     if now.heard >= lyrics_heard.GOOD_SHARE:
         return finish("good", now=now.numbers)
+
+    def finish_without_a_better_copy(**found: Any) -> str:
+        if (
+            now.heard > lyrics_heard.WRONG_SONG_MAX_SHARE
+            or not lyrics_heard.is_another_song(lrc, "synced", words)
+        ):
+            return finish("no_better", now=now.numbers, **found)
+        try:
+            _reject_another_songs_lyrics(song_id, words, lrc, inputs["run_token"])
+        except LyricsChangedDuringRun:
+            return "changed"
+        logger.info("Lyrics check, song %s: another song's lyrics", song_id)
+        return finish("wrong_song", now=now.numbers, **found)
+
+    earlier = inputs["layer"]
+    if (
+        not again
+        and inputs["same_lyrics"]
+        and earlier.get("vocals") == key
+        and lyrics_heard.still_no_better(earlier)
+    ):
+        return finish_without_a_better_copy(tried=earlier["tried"])
 
     others = _other_copies(song_id)
     state = _load_song_lyrics_state(song_id)
@@ -387,7 +493,7 @@ def check_lyrics_heard(
                 message="Switched to lyrics that match the singing better",
             )
         return "switched"
-    return finish("no_better", now=now.numbers, tried=[c.numbers for c in copies])
+    return finish_without_a_better_copy(tried=[c.numbers for c in copies])
 
 
 @celery.task(
