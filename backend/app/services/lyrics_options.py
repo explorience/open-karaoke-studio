@@ -88,6 +88,10 @@ class FoundOption:
     listed_duration: Optional[float] = None
     matched_video: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
+    # For a web page with its missing lines filled in (lyrics_fill.py):
+    # "guesses", the lines that are the AI's own words, and "page_key", the
+    # words key of the page as found.
+    filled: Optional[dict[str, Any]] = None
 
 
 @dataclass

@@ -270,7 +270,7 @@ def _retime_plain(calls, *, fits=True):
             session.commit()
         return {
             "attempt": attempt,
-            "plan": {"match_ratio": 0.8},
+            "match_ratio": 0.8,
             "result": alignment,
             "asr_source": "asr:whisperx",
         }

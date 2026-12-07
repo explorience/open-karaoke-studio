@@ -41,6 +41,11 @@ _TAIL_SECONDS = 10.0
 _SECTION_HEADER_RE = re.compile(r"^\s*\[[^\]]*\]\s*$")
 
 
+def is_section_header(line: str) -> bool:
+    """A [Chorus]-style line, which nobody sings."""
+    return bool(_SECTION_HEADER_RE.match(line))
+
+
 class RetimingPlan(TypedDict):
     chunks: list[LineChunk]
     # Share of the text's words that matched a timed ASR word.
@@ -58,9 +63,7 @@ def lyrics_text_lines(
     else:
         texts = content.splitlines()
     return [
-        text.strip()
-        for text in texts
-        if _tokens(text) and not _SECTION_HEADER_RE.match(text)
+        text.strip() for text in texts if _tokens(text) and not is_section_header(text)
     ]
 
 
@@ -92,7 +95,7 @@ def shown_lyrics_key(synced_lyrics: str | None, plain_lyrics: str | None) -> str
     return None
 
 
-def _format_timestamp(seconds: float) -> str:
+def format_timestamp(seconds: float) -> str:
     centiseconds = max(0, int(round(seconds * 100)))
     minutes, centiseconds = divmod(centiseconds, 6000)
     secs, hundredths = divmod(centiseconds, 100)
@@ -263,7 +266,7 @@ def lrc_from_aligned_lines(
         if previous_start is not None:
             start = max(start, previous_start + MIN_LINE_GAP_SECONDS)
         start = max(start, 0.0)
-        lrc_lines.append(f"{_format_timestamp(start)}{line}")
+        lrc_lines.append(f"{format_timestamp(start)}{line}")
         previous_start = start
         previous_end = last_word_ends.get(index, start)
     return "\n".join(lrc_lines)

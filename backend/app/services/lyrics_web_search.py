@@ -79,6 +79,9 @@ MIN_HEARD_SHARE = 0.5
 # Share of the sung words that are in the found text, in order. Below it, the
 # page has a snippet, or writes a repeated chorus once.
 MIN_COVERED_SHARE = 0.6
+# A page that leaves out repeats is still worth filling in (lyrics_fill.py) from
+# this share. The filled lyrics then have to reach MIN_COVERED_SHARE.
+MIN_COVERED_SHARE_TO_FILL = 0.3
 # A transcript this short matches almost anything.
 MIN_TRANSCRIPT_WORDS = 30
 MIN_LINES = 4
@@ -145,6 +148,13 @@ class ExtractedLyrics:
         return (
             self.heard_share >= MIN_HEARD_SHARE
             and self.covered_share >= MIN_COVERED_SHARE
+        )
+
+    @property
+    def fits_once_filled(self) -> bool:
+        return (
+            self.heard_share >= MIN_HEARD_SHARE
+            and self.covered_share >= MIN_COVERED_SHARE_TO_FILL
         )
 
     @property
@@ -554,6 +564,11 @@ def _measure(text: str, asr_words: Sequence[dict[str, Any]]) -> ExtractedLyrics:
     return ExtractedLyrics(text, round(heard, 3), round(covered, 3))
 
 
+def covers_the_song(text: str, asr_words: Sequence[dict[str, Any]]) -> bool:
+    """The text can be the song's lyrics as it is, without filling in repeats."""
+    return _measure(text, asr_words).fits
+
+
 def extract_lyrics(
     page: Page, asr_words: Sequence[dict[str, Any]], title: str = ""
 ) -> Optional[ExtractedLyrics]:
@@ -595,8 +610,14 @@ def find_web_lyrics(
     song: SongSearch,
     asr_words: Sequence[dict[str, Any]],
     rejected_keys: Collection[str] = (),
+    *,
+    to_fill: bool = False,
 ) -> list[FoundOption]:
     """Lyrics found on the web that match the transcript, best first.
+
+    With `to_fill`, pages that leave out repeated parts are returned too: the
+    caller fills them in, and leaves out the ones that then still don't cover
+    the song (covers_the_song).
 
     Network only: call it with no database transaction open. Texts with the
     same words are returned once; ones reported as wrong are left out.
@@ -622,7 +643,8 @@ def find_web_lyrics(
         if best is None or found.match > best.match:
             best = found
         key = lyrics_words_key(found.text, "plain")
-        if not found.fits or key is None or key in rejected_keys:
+        fits = found.fits or (to_fill and found.fits_once_filled)
+        if not fits or key is None or key in rejected_keys:
             continue
         if key not in matches or found.match > matches[key][0].match:
             matches[key] = (found, page)

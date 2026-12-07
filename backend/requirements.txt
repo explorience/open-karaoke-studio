@@ -32,3 +32,6 @@ syncedlyrics
 beautifulsoup4>=4.12
 pyacoustid
 langdetect
+# Matching lyrics by sound (app/services/lyrics_fill.py); librosa needs numba too
+rapidfuzz>=3
+numba

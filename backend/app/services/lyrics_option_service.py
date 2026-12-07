@@ -94,6 +94,41 @@ def read_signals(option: LyricsOption) -> dict[str, Any]:
     return signals if isinstance(signals, dict) else {}
 
 
+def guessed_lines(db: Session, song_id: str, source: str) -> set[str]:
+    """Lines of these lyrics that are the AI's own words, where a web page had none.
+
+    `source` is a `lyrics_source`; for one that names no option (the stored
+    lyrics timed again) it's the option on screen.
+    """
+    option_id = option_id_from_source(source)
+    if option_id is None:
+        option_id = (
+            db.query(DbSong.lyrics_option_id).filter(DbSong.id == song_id).scalar()
+        )
+    option = (
+        LyricsOptionRepository(db).get(song_id, option_id)
+        if option_id is not None
+        else None
+    )
+    filled = read_signals(option).get("filled") if option is not None else None
+    return set(filled.get("guesses") or []) if filled else set()
+
+
+def rejected_page_keys(db: Session, song_id: str) -> set[str]:
+    """Words keys of web pages whose filled-in lyrics were reported as wrong.
+
+    Filling one in again can come out a little different, so the page itself
+    is left out.
+    """
+    return {
+        filled["page_key"]
+        for option in LyricsOptionRepository(db).for_song(song_id)
+        if option.status == "rejected"
+        and (filled := read_signals(option).get("filled"))
+        and filled.get("page_key")
+    }
+
+
 def _song_duration(song: DbSong) -> Optional[float]:
     return float(song.duration) if song.duration else None
 
@@ -109,9 +144,13 @@ def _score_found(option: LyricsOption, song: DbSong, rejected: set[str]) -> None
         song_duration=_song_duration(song),
     )
     option.confidence = confidence.value
-    option.signals = json.dumps(
-        {"found": {**confidence.signals, "confidence": confidence.value}}
-    )
+    signals: dict[str, Any] = {
+        "found": {**confidence.signals, "confidence": confidence.value}
+    }
+    filled = read_signals(option).get("filled")
+    if filled:
+        signals["filled"] = filled
+    option.signals = json.dumps(signals)
     if option.words_key and option.words_key in rejected:
         option.status = "rejected"
         option.drop_reason = "rejected_words"
@@ -344,6 +383,8 @@ def merge_found(
         option.provider = item.provider
         option.listed_duration = item.listed_duration
         option.matched_video = item.matched_video
+        if item.filled:
+            option.signals = json.dumps({**read_signals(option), "filled": item.filled})
         seen.add(option.id)
         if option.status != "timed":
             _score_found(option, song, rejected)

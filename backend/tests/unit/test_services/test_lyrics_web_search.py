@@ -327,3 +327,18 @@ def test_redirects_stop(site, local_allowed):
 @pytest.mark.parametrize("path", ["/pdf", "/refused", "/huge"])
 def test_other_files_refusals_and_huge_pages_are_dropped(site, local_allowed, path):
     assert web.fetch_page(site[0] + path) is None
+
+
+# --- pages that leave out repeats
+
+
+def test_a_page_with_gaps_is_returned_only_for_filling():
+    sung = _asr(" ".join([*VERSE_1, *CHORUS * 6]))
+    page = _page(f"<div>{'<br>'.join([*VERSE_1, *CHORUS])}</div>")
+    with (
+        patch.object(web, "search_pages", return_value=["a"]),
+        patch.object(web, "fetch_pages", return_value=[page]),
+    ):
+        assert web.find_web_lyrics(SONG, sung) == []
+        [found] = web.find_web_lyrics(SONG, sung, to_fill=True)
+    assert not web.covers_the_song(found.content, sung)

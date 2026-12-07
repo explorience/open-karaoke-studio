@@ -120,6 +120,7 @@ How it works: [Song & Library Metadata](/domains/song-library).
     separated (see [Display Synced Lyrics](#display-synced-lyrics))
   - When no lyrics source has the song, the web is searched (with a Brave Search key), and an AI
     transcript is the last resort
+  - Repeated parts a web page leaves out are filled in, as many times as they're sung (English)
 - **Background Processing:**
   - YouTube download via yt-dlp
   - AI vocal separation, always with the three-track engine from this screen
@@ -609,6 +610,8 @@ How it works: [Lyrics System](/domains/lyrics-system).
   lyrics preview, and the stage songbook shows the tag. Cards don't mark synced lyrics: they're
   the norm, so only the exceptions are flagged. It goes away once real
   lyrics replace the transcript or someone saves a full edit or paste; fixing one line keeps it
+- **Lines in italics:** a web page's lyrics can be missing a line someone sings. The AI's best guess
+  is shown there in italics, with a quiet line under the lyrics saying so
 - **Blank Line Handling:**
   - Preserves blank lines for spacing/rhythm
 

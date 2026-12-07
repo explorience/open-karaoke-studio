@@ -434,14 +434,18 @@ The rules behind those boxes:
   - The transcript finds the lyrics in a page: the run of lines that best matches it, grown to the
     rest of the page element those lines are in. No site has its own parser.
   - At least 50% of the text's words must be heard in the singing, and at least 60% of the sung
-    words must be in the text, both in order. The first rejects other songs, the second snippets
-    and pages that write a repeated chorus once.
+    words must be in the text, both in order. The first rejects other songs, the second snippets.
+    A page with 30–60% of the sung words may only be leaving out repeats, so it's filled in first
+    ([below](#filling-in-a-web-page)).
   - Only text that passes becomes an option (`web`), since a plain option can go on screen before
     it's timed. It's timed like other plain lyrics, from the same transcript.
   - Only public web addresses are fetched, redirects included. Brave's terms don't allow storing
     its results, so an option keeps the page's site name, not its address.
   - Skipped for hand-picked lyrics, timing reports and languages with no alignment model. Any
     failure leaves the transcript.
+
+- **Web lyrics beat the song's own AI transcript** when a song is timed again: they were checked
+  against a transcript when they were found, so the transcript's better score doesn't count.
 
 - **Alignment hears the lead and backing vocals together.** Forced alignment, the offset sweep
   and the anchor offset estimate load `vocals.mp3` summed with `backing_vocals.mp3`
@@ -505,6 +509,36 @@ and queues a fresh run with the same arguments. A change that lands after the la
 by a final `_lyrics_changed_since` check, which also queues a fresh run. The run also looks before
 each option it aligns, during the offset sweep and before re-timing, so it ends early once someone
 picks other lyrics. No fresh run is queued when they picked an option whose timing already fits.
+
+### Filling in a web page
+
+A lyrics page usually has the right words but writes a repeated part once. The transcript hears
+every repeat but gets words wrong ("Won't you take a loan" for "Won't you tag along"). In English,
+[lyrics_fill.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_fill.py)
+puts the two together:
+
+```mermaid
+flowchart TB
+    Page["the page: the right words"] --> Match
+    ASR["the transcript: what's sung and when"] --> Match
+    Match["1. Split the transcript into runs that each<br/>sound like one of the page's lines"] --> Audio
+    Map["the singing map"] --> Audio["2. Singing with no line: the page line<br/>the audio itself fits"]
+    Audio --> Between["3. A page line with no place goes between<br/>its neighbours, if someone sings there"]
+    Between --> Guess["4. Singing that's left: the transcript's own words,<br/>marked as a guess"]
+    Guess --> Enough{"page lines account for<br/>60% of the sung words?"}
+    Enough -->|yes| Option["a synced web option"]
+    Enough -->|no| Drop["not used"]
+```
+
+- **Any line can come back, or never be sung.** The page's order is only a preference.
+- **A page that covers the song as it is** is filled in only when that adds more repeats than it
+  loses lines. Otherwise it's timed like other plain lyrics.
+- **Guesses are in italics on the TV**, with a line under the lyrics saying so. The option remembers
+  which lines they are (`signals.filled`), and their words carry `guess: true` in
+  `word_synced_lyrics`.
+- **Reported as wrong words**, the page is left out of later searches too.
+- **Limits.** Echo and other heavy vocal effects can be heard as repeats. A line that's nearly the
+  same ("baby I'm long gone" for "that I'm long gone") is shown as the page's line.
 
 ### A full GPU: wait and retry
 

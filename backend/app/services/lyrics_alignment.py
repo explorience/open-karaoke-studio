@@ -15,6 +15,7 @@ import os
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import Any, TypedDict, TypeVar
@@ -540,6 +541,75 @@ def load_sung_vocals_16k(vocals_path: Path, *, alignment_mode: str) -> np.ndarra
         if shared is not None:
             shared[audio_key] = y_16k
     return y_16k
+
+
+# The alignment model's output: one frame per 320 samples at 16 kHz.
+_FRAME_SAMPLES = 320
+FRAMES_PER_SECOND = 16000 / _FRAME_SAMPLES
+# The song goes through the model in pieces, each with a little of its neighbours.
+_PIECE_SAMPLES = 20 * 16000
+_PIECE_EDGE_SAMPLES = 2 * 16000
+
+
+@dataclass
+class LetterScores:
+    """How likely each letter is in each frame of the singing."""
+
+    scores: np.ndarray  # log-probabilities, frames x labels
+    labels: list[str]
+
+    @property
+    def blank(self) -> int:
+        """The label for "no new letter here"."""
+        return next(i for i, label in enumerate(self.labels) if label in _BLANK_LABELS)
+
+
+_BLANK_LABELS = ("-", "[pad]", "<pad>")
+
+
+def hear_letters(vocals_path: Path, device: str = "auto") -> LetterScores:
+    """What the alignment model hears in the whole song, with no lyrics to go on.
+
+    English only: the models for other languages answer in another form.
+    """
+    import torch
+    import whisperx
+
+    device = _resolve_alignment_device(device)
+    audio = load_sung_vocals_16k(vocals_path, alignment_mode="hear_letters")
+    on_gpu = _is_cuda_device(device)
+    if on_gpu:
+        begin_gpu_activity("lyrics-hear-letters")
+    try:
+        shared = _shared_inputs.get()
+        key = ("model", "en", device)
+        if shared is not None and key in shared:
+            model, metadata = shared[key]
+        else:
+            model, metadata = whisperx.load_align_model(
+                language_code="en", device=device
+            )
+            if shared is not None:
+                shared[key] = (model, metadata)
+        parts = []
+        for start in range(0, len(audio), _PIECE_SAMPLES):
+            left = min(start, _PIECE_EDGE_SAMPLES)
+            piece = audio[start - left : start + _PIECE_SAMPLES + _PIECE_EDGE_SAMPLES]
+            if len(piece) < 2 * 400:  # shorter than the model can take
+                break
+            with torch.inference_mode():
+                output, _ = model(torch.from_numpy(piece.copy())[None].to(device))
+            frames = torch.log_softmax(output[0], dim=-1).cpu().numpy()
+            first = left // _FRAME_SAMPLES
+            size = min(_PIECE_SAMPLES, len(audio) - start) // _FRAME_SAMPLES
+            parts.append(frames[first : first + size])
+    finally:
+        if on_gpu:
+            end_gpu_activity("lyrics-hear-letters")
+    dictionary = metadata["dictionary"]
+    return LetterScores(
+        np.concatenate(parts), sorted(dictionary, key=lambda label: dictionary[label])
+    )
 
 
 def _align_segments(

@@ -9,6 +9,7 @@ export interface WordTimestamp {
   end: number; // seconds
   score?: number;
   line_index: number; // originating LRC line index
+  guess?: boolean | null; // the AI's own word, where the lyrics page had none
 }
 
 export interface LrcLine {
