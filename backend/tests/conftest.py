@@ -125,6 +125,7 @@ def create_test_app():
         sessions_router,
         songs_router,
         users_router,
+        youtube_account_router,
         youtube_music_router,
         youtube_router,
     )
@@ -159,6 +160,7 @@ def create_test_app():
     test_app.include_router(jobs_router)
     test_app.include_router(sessions_router)
     test_app.include_router(queue_router)
+    test_app.include_router(youtube_account_router)
     test_app.include_router(youtube_router)
     test_app.include_router(youtube_music_router)
     test_app.include_router(lyrics_router)

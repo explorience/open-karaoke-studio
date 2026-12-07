@@ -1,6 +1,6 @@
 # Admin API
 
-Endpoints behind the admin dashboard's **Overview**, **Background jobs**, **Failed songs**, **Compare breaks**, **Compare word timing** and **Check vocal range** pages. All of them are **admin only**.
+Endpoints behind the admin dashboard's **Overview**, **Background jobs**, **Failed songs**, **YouTube account**, **Compare breaks**, **Compare word timing** and **Check vocal range** pages. All of them are **admin only**.
 
 A batch job works through the whole library one song (or artist, or album) at a time on the `enrichment` Celery queue. Every run is recorded in the `batch_runs` table: the API creates the row as `queued` when a run is requested, and the task moves it to `running`, counts `done` / `failed` after each song, and closes it. `crashed` lists the ids among `failed` that the worker died on; the resumed run skipped them. A run whose worker stops partway is `interrupted` and carries on from where it got to when the enrichment worker starts again (see [Ingestion pipeline](../domains/ingestion-pipeline.md#when-a-worker-stops)). A run can also be paused and resumed by hand, to free the GPU ([Pause a Run](#pause-a-run)).
 
@@ -174,6 +174,27 @@ GET /api/admin/songs/failed
 Songs with `status: "error"`: their download or processing failed, and the songbook hides them. Each is a full song object, most recent failure first. `errorMessage` says why; `failedAt` is when, in UTC without a zone marker, or `null` for songs that failed before failures were timed.
 
 To restart one from its own video, use `POST /api/songs/{id}/retry`; to give it a different source, `POST /api/songs/{id}/replace-youtube`.
+
+### YouTube account
+
+The account that age-restricted videos are downloaded with (see [Ingestion pipeline](../domains/ingestion-pipeline.md#age-restricted-videos)). Every endpoint returns the same body, which never includes the cookies:
+
+```json
+{ "account": { "status": "working", "linkedAt": "2026-12-07T16:19:21Z", "checkedAt": "2026-12-07T16:19:22Z" } }
+```
+
+`account` is `null` when none is linked. `status` is `working`, `signed_out` (YouTube ended the sign-in), `age_unverified` (signed in, but YouTube won't show it age-restricted videos) or `unchecked`.
+
+```http
+GET /api/admin/youtube-account
+PUT /api/admin/youtube-account
+POST /api/admin/youtube-account/check
+DELETE /api/admin/youtube-account
+```
+
+- `PUT` takes `{ "cookies": "<cookies.txt as text>" }`, replaces any linked account and checks the new one. `400` if the file has no signed-in YouTube cookies. If YouTube can't be asked, the account stays linked as `unchecked`.
+- `POST /check` asks YouTube again: `404` with no account linked, `502` if YouTube couldn't be asked.
+- `DELETE` deletes the cookies.
 
 ### Compare breaks
 

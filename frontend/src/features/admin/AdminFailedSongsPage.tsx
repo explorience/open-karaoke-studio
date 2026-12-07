@@ -1,9 +1,11 @@
 import React from "react";
+import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useApiMutation } from "@/hooks/api/useApi";
+import { isAgeRestrictedError } from "@/features/songs/utils/errorMessage";
 import type { Song } from "@/types/Song";
 import { FAILED_SONGS_KEY, useFailedSongs } from "./hooks/useAdminQueries";
 import {
@@ -75,6 +77,18 @@ const FailedSongDetail: React.FC<{
           <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md border border-destructive/40 bg-destructive/10 p-3 font-mono text-xs text-destructive-strong">
             {song.errorMessage ?? "No reason was recorded."}
           </pre>
+          {isAgeRestrictedError(song.errorMessage) && (
+            <p className="text-sm">
+              This video is age-restricted. Check the{" "}
+              <Link
+                to="/admin/youtube-account"
+                className="underline underline-offset-2"
+              >
+                YouTube account
+              </Link>
+              , then try again.
+            </p>
+          )}
         </div>
       }
     >

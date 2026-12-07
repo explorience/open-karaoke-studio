@@ -67,13 +67,6 @@ class BaseConfig:
     # Web search for lyrics that no lyrics source has. Off when unset.
     BRAVE_SEARCH_API_KEY = os.environ.get("BRAVE_SEARCH_API_KEY", "")
 
-    # Netscape-format cookie file for yt-dlp (age-restricted / login-gated
-    # videos). Disabled when unset.
-    # NOTE: app.services.youtube_service reads this from os.environ at call
-    # time so tests can monkeypatch it; this attr exists for documentation
-    # parity.
-    YTDLP_COOKIES_FILE = os.environ.get("YTDLP_COOKIES_FILE", "")
-
     ALLOWED_EXTENSIONS = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
 
     # Celery Configuration

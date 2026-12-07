@@ -569,8 +569,7 @@ actually written is `.mp3`), and `file_management.get_thumbnail_path` carries a 
 `FileService.get_thumbnail_path()`" note pointing at a method that doesn't exist. Prefer
 `FileService` in new code.
 
-Search and download leave yt-dlp's player clients at its defaults, plus optional cookie support
-(`_cookie_opts` writes a temp cookie file and deletes it in a `finally`). Forcing clients such as
+Search and download leave yt-dlp's player clients at its defaults. Forcing clients such as
 `android`/`web` returns no audio-only formats. A download then falls back to format 18, a 360p
 mp4 whose AAC audio stops at 16 kHz, and separation runs on that.
 
@@ -585,6 +584,37 @@ transient failure. Any other download error goes straight to the combined file.
 picked is in `original.info.json` (`format_id`), and `songs.audio_source_version` is set when it
 was an audio-only stream. Songs downloaded from format 18 keep that audio until the
 [low-quality audio job](#re-downloading-low-quality-audio) downloads them again.
+
+### Age-restricted videos
+
+YouTube only plays age-restricted videos to a signed-in adult. An admin links an account on the
+**YouTube account** admin page by uploading cookies exported from a browser
+([youtube_account.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/youtube_account.py)).
+YouTube can ban accounts that download a lot, so `YouTubeService._past_age_check` uses the account
+only after YouTube asks for an age:
+
+```mermaid
+flowchart TD
+    A["yt-dlp, no account,<br/>no JavaScript"] -- works --> Done[Audio]
+    A -- "any other error" --> Fail[Usual retries and errors]
+    A -- "confirm your age" --> B{"Account linked?"}
+    B -- yes --> C["Once more as the account,<br/>with deno"]
+    B -- no --> D["Once more with deno"]
+    C -- works --> Done
+    D -- "video allows embedding" --> Done
+    C -- "still asks" --> E["Save why on the account:<br/>signed_out or age_unverified"]
+```
+
+- **deno** (from `yt-dlp[default,deno]`) runs YouTube's JavaScript, which every signed-in player
+  needs. Without an account it still opens the age-restricted videos that allow embedding, usually
+  as a combined video file. All other yt-dlp calls leave it off.
+- **The cookies** are the one row of `youtube_account`, as plain text. Only youtube.com cookies are
+  kept, and no endpoint returns them. Each run works on its own temp copy.
+- **The check** (on linking, and **Check now**) opens a known age-restricted video as the account.
+  Only the check sets `working`; a download that the account couldn't get past the age check sets
+  the failure, which puts a badge on the admin sidebar.
+- "Confirm you're not a bot" isn't an age check, so it never uses the account. Previews don't
+  either, since anyone can call them.
 
 ### Re-downloading low-quality audio
 

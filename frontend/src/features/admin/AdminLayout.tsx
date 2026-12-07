@@ -8,6 +8,7 @@ import {
   Fingerprint,
   Gauge,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
   MessageSquareHeart,
@@ -35,6 +36,7 @@ import {
   useLibraryAudit,
   useMetadataAudit,
   useSongsByFingerprintStatus,
+  useYouTubeAccount,
 } from "./hooks/useAdminQueries";
 
 interface AdminSection {
@@ -95,6 +97,12 @@ function useDuplicatesCount() {
 function useDiskCount() {
   const summary = useLibraryAudit().data?.summary;
   return summary && countAuditIssues(summary);
+}
+
+/** 1 when the linked YouTube account has stopped working. */
+function useYouTubeAccountCount() {
+  const status = useYouTubeAccount().data?.account?.status;
+  return status === "signed_out" || status === "age_unverified" ? 1 : undefined;
 }
 
 /** Runs queued or going; nothing while the jobs are idle. */
@@ -183,6 +191,12 @@ const ADMIN_SECTION_GROUPS: AdminSectionGroup[] = [
         label: "Upload a song",
         icon: Upload,
         useCount: useNoCount,
+      },
+      {
+        path: "youtube-account",
+        label: "YouTube account",
+        icon: KeyRound,
+        useCount: useYouTubeAccountCount,
       },
       {
         path: "compare",

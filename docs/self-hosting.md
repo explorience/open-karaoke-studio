@@ -124,8 +124,6 @@ All of these are described in `.env.example`:
 - `ACOUSTID_API_KEY`: audio fingerprinting, which helps match songs to the right metadata.
 - `BRAVE_SEARCH_API_KEY`: looks for lyrics on the web when no lyrics source has them. Off without
   a key.
-- YouTube cookies (`./secrets/yt-cookies.txt`): needed only for age-restricted videos. Use a
-  throwaway Google account.
 - `KARAOKE_SUBNET`, `KARAOKE_PROXY_IP`: the private Docker network, if the default clashes with
   another one (see [Client IPs](#client-ips)).
 - `CELERY_CPU_LIMIT`, `CELERY_MEMORY_LIMIT`: the worker's CPU and memory ceiling.
@@ -133,10 +131,14 @@ All of these are described in `.env.example`:
   and the guided tour. Both are frontend build args, so rebuild the frontend image after changing
   them. See [Demo Accounts](/demo-accounts) for the live demo.
 
+Most age-restricted YouTube videos need a linked account. Link one in the app, under **Admin →
+YouTube account**. Use a spare Google account: YouTube can ban accounts used for downloading.
+
 ## Data and backups
 
 Songs and stems are stored in `./karaoke_library`. The database is in the `postgres_data`
 volume. Back up both. The library is useless without the database that indexes it.
+A linked YouTube account's sign-in is in the database too, so keep its backups private.
 
 ## Updating
 

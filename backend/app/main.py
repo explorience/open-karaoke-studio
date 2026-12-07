@@ -43,6 +43,7 @@ from app.api import (
     sessions_router,
     songs_router,
     users_router,
+    youtube_account_router,
     youtube_music_router,
     youtube_router,
 )
@@ -137,6 +138,7 @@ app.include_router(songs_router)
 app.include_router(jobs_router)
 app.include_router(sessions_router)
 app.include_router(queue_router)
+app.include_router(youtube_account_router)
 app.include_router(youtube_router)
 app.include_router(youtube_music_router)
 app.include_router(lyrics_router)

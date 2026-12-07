@@ -106,6 +106,7 @@ by feature under `features/`, with shared stores in `stores/` and API hooks in `
 | `songs`, `artists`, `artist_aliases`, `song_artists`, `albums` | [Song & Library Metadata](domains/song-library.md#the-data-model) |
 | Lyrics columns on `songs`, `lyrics_reports`, `lyrics_feedback` | [Lyrics System](domains/lyrics-system.md) |
 | `jobs`, `batch_runs` | [Ingestion Pipeline](domains/ingestion-pipeline.md), [Admin API](api/admin.md) |
+| `youtube_account` | [Ingestion Pipeline](domains/ingestion-pipeline.md#age-restricted-videos) |
 | `karaoke_sessions`, `session_devices`, `session_performers`, `karaoke_queue`, `session_playback_states` | [Sessions, Queue & Realtime](domains/sessions-realtime.md#the-data-model) |
 | `performance_history` | [Player, Stage & Performance](domains/player-stage.md#performance-history) |
 | `users`, `host_settings` | [Platform Foundations](domains/platform-foundations.md#accounts-and-the-jwt) |

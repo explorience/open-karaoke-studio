@@ -459,7 +459,7 @@ suffix from most of them, so the description is the main sign). The `album_art_v
 (`batch_detect_album_art_videos`, "Album-art videos") fills it in for songs downloaded before, from
 the `original.info.json` yt-dlp saved beside the audio, asking YouTube again only when that file
 is missing. It stays null for songs without a video and for videos yt-dlp can't open
-(age-restricted ones without cookies).
+(most age-restricted ones, when no YouTube account is linked).
 
 ## Artist images
 

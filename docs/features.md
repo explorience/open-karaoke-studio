@@ -927,6 +927,8 @@ How it works: [Ingestion & Processing Pipeline](/domains/ingestion-pipeline).
 - Song lists refresh when a job finishes
 - Failed songs are hidden from the songbook. Adding the song again restarts it, and admins see
   them on the Failed songs page
+- Age-restricted YouTube videos download once an admin links a YouTube account (admin **YouTube
+  account** page). The page says when YouTube has signed the account out
 - Network and GPU memory failures retry by themselves after 1, 5, then 15 minutes
 - Library-wide maintenance (lyrics alignment, LRC offset sweep, checking lyrics against the
   singing, re-downloading low-quality audio, album covers, artist images…)

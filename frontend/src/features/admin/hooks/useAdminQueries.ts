@@ -165,6 +165,34 @@ export function useFailedSongs() {
   );
 }
 
+// --- YouTube account ---
+
+export type YouTubeAccountStatus =
+  | "unchecked"
+  | "working"
+  | "signed_out"
+  | "age_unverified";
+
+export interface YouTubeAccountResponse {
+  /** null: no account is linked. */
+  account: {
+    status: YouTubeAccountStatus;
+    linkedAt: string;
+    /** When YouTube last gave that answer; null while unchecked. */
+    checkedAt: string | null;
+  } | null;
+}
+
+export const YOUTUBE_ACCOUNT_KEY = ["admin-youtube-account"] as const;
+
+/** The account age-restricted songs are downloaded with. */
+export function useYouTubeAccount() {
+  return useApiQuery<YouTubeAccountResponse, typeof YOUTUBE_ACCOUNT_KEY>(
+    YOUTUBE_ACCOUNT_KEY,
+    "admin/youtube-account",
+  );
+}
+
 // --- Overview ---
 
 export type ScanKind = "disk_check" | "metadata_scan" | "duplicates";

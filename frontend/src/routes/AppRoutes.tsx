@@ -27,6 +27,7 @@ import AdminLyricsFeedbackPage from "../features/admin/AdminLyricsFeedbackPage";
 import AdminLyricsReportsPage from "../features/admin/AdminLyricsReportsPage";
 import AdminLostLineFixesPage from "../features/admin/AdminLostLineFixesPage";
 import AdminMetadataPage from "../features/admin/AdminMetadataPage";
+import AdminYouTubeAccountPage from "../features/admin/AdminYouTubeAccountPage";
 import { RequireAccess, RequireCapability } from "./guards";
 
 const AppRoutes: React.FC = () => (
@@ -71,6 +72,7 @@ const AppRoutes: React.FC = () => (
           <Route path="disk" element={<AdminDiskCheckPage />} />
           <Route path="jobs" element={<AdminJobsPage />} />
           <Route path="upload" element={<AdminUploadSongPage />} />
+          <Route path="youtube-account" element={<AdminYouTubeAccountPage />} />
           <Route
             path="alignment"
             element={<Navigate to="/admin/jobs" replace />}
