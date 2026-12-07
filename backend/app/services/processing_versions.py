@@ -26,7 +26,8 @@ VOCAL_RANGE_VERSION = 3
 WORD_TIMING_VERSION = 1
 # services/lrc_offset_layer.py, the LRC offset sweep job. 1: ±12 s in 1 s steps,
 # then 0.1 s steps around a best shift that isn't 0, on the lead + backing mix.
-LRC_OFFSET_VERSION = 1
+# 2: also tries putting the first lyric on the first singing, however far that is.
+LRC_OFFSET_VERSION = 2
 
 
 def behind(column, current: int):

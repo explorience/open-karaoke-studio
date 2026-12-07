@@ -4,8 +4,9 @@ once and kept, so the shift can be heard before it's applied.
 
 An LRC can be off by seconds and still pass the alignment gate: each line's
 window then holds someone singing, just the wrong line, which scores about
-0.4–0.5. The sweep re-aligns the LRC at every shift from −12 to +12 s and
-keeps the scores. A shift that passes the gate (see _offset_rejection_reason
+0.4–0.5. The sweep re-aligns the LRC at every shift from −12 to +12 s, and
+around the shift that puts the first lyric on the first singing, and keeps the
+scores. A shift that passes the gate (see _offset_rejection_reason
 in jobs/lyrics_tasks.py) and gains at least APPLY_MIN_GAIN waits on the song
 as `lrc_offset_pending_shift`, with its aligned words in the layer, for the
 Compare word timing page. "Apply shifts" then shifts and re-aligns the songs
@@ -69,6 +70,21 @@ def read_layer(song: DbSong) -> Optional[dict[str, Any]]:
     except (TypeError, ValueError):
         return None
     return layer if isinstance(layer, dict) else None
+
+
+def known_scores(layer: Optional[dict[str, Any]]) -> Optional[dict[float, float]]:
+    """A stored sweep's scores, as shifts of the LRC the song has now.
+
+    Once a shift is applied, the LRC that scored 0.6 at −4 s scores it at 0.
+    Whether they still hold is for the next sweep to check (sweep_lrc_offset).
+    """
+    if not layer or not layer.get("scores"):
+        return None
+    applied = float(layer.get("applied_shift") or 0.0)
+    return {
+        round(float(shift) - applied, 3): float(score)
+        for shift, score in layer["scores"].items()
+    }
 
 
 def is_current(song_lyrics_md5: Optional[str], version, measured_md5) -> bool:
@@ -153,7 +169,7 @@ class LrcOffsetReview:
             "id": REVIEW_ID,
             "name": "LRC offset sweep: shifts to apply",
             "description": (
-                "Songs whose whole LRC the sweep job found off, by up to 12 s, waiting "
+                "Songs whose whole LRC the sweep job found early or late, waiting "
                 "for Apply shifts on the jobs page. Today's timing against the timing "
                 "with the shift. Applying shifts every song listed here."
             ),

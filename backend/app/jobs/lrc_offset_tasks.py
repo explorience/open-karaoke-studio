@@ -20,6 +20,7 @@ from app.services.lrc_offset_layer import (
     SWEEP_MAX_SECONDS,
     SWEEP_STEP_SECONDS,
     is_current,
+    known_scores,
     lrc_md5,
     read_layer,
 )
@@ -61,6 +62,7 @@ def _song_inputs(song_id: str) -> Optional[dict[str, Any]]:
             "pending_shift": song.lrc_offset_pending_shift,
             "version": song.lrc_offset_version,
             "md5": song.lrc_offset_lrc_md5,
+            "known_scores": known_scores(read_layer(song)),
         }
 
 
@@ -158,6 +160,7 @@ def sweep_and_store(
             fine_reach=SWEEP_FINE_REACH_SECONDS,
             fine_around_zero=False,
             should_stop=should_stop,
+            known_scores=inputs["known_scores"],
         ),
         gpu_retries,
     )

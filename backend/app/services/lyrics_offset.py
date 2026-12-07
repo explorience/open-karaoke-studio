@@ -436,6 +436,14 @@ OFFSET_SWEEP_FINE_STEP_SECONDS = 0.1
 # seconds scores below the gate and gets the wide sweep; one that passes and is
 # still late is off by about a second at most.
 OFFSET_SWEEP_NEAR_MAX_SECONDS = 1.5
+# An LRC made for another version of the song can be off by more than the sweep
+# reaches (Queen "We Will Rock You": 24 s late). The shift that puts the first
+# lyric on the first singing is tried too, with the shifts this close to it.
+SINGING_START_REACH_SECONDS = 2.0
+# Lead singing shorter than this is more likely a breath or bleed than a line.
+SINGING_START_MIN_RUN_SECONDS = 1.0
+# An earlier sweep's scores still hold when the LRC as it is now scores the same.
+KNOWN_SCORE_TOLERANCE = 0.002
 
 
 class LrcOffsetSweep(TypedDict):
@@ -490,6 +498,46 @@ def _fine_shifts(
     return sorted(shift for shift in shifts if abs(shift) <= max_shift)
 
 
+def _singing_start(vocals_path: Path) -> Optional[float]:
+    """When the lead vocal starts singing, in seconds."""
+    from .singing_map import load_stem, singing_intervals
+
+    for start, end in singing_intervals(load_stem(vocals_path)):
+        if end - start >= SINGING_START_MIN_RUN_SECONDS:
+            return start
+    return None
+
+
+def _first_lyric_start(lrc_content: str) -> Optional[float]:
+    """The first lyric line's timestamp, past credits and "♪" lines."""
+    return min(
+        (
+            line["timestamp"]
+            for line in parse_lrc_lines(lrc_content)
+            if any(char.isalnum() for char in line["text"])
+            and not _is_metadata_line(line["text"])
+        ),
+        default=None,
+    )
+
+
+def _singing_start_shifts(
+    lrc_content: str, vocals_path: Path, step: float
+) -> list[float]:
+    """The shift that puts the first lyric on the first singing, and its neighbours.
+
+    Only a suggestion: the first singing can be an "ooh", talking or a guitar
+    that leaked into the stem, so the alignment scores decide.
+    """
+    sung, shown = _singing_start(vocals_path), _first_lyric_start(lrc_content)
+    if sung is None or shown is None:
+        return []
+    return [
+        round(sung - shown + near, 3)
+        for near in _sweep_shifts(SINGING_START_REACH_SECONDS, step)
+    ]
+
+
 class SweepInterrupted(Exception):
     """The caller asked the sweep to stop so something else can use the worker."""
 
@@ -505,6 +553,7 @@ def sweep_lrc_offset(
     fine_reach: Optional[float] = None,
     fine_around_zero: bool = True,
     should_stop: Optional[Callable[[], bool]] = None,
+    known_scores: Optional[dict[float, float]] = None,
 ) -> Optional[LrcOffsetSweep]:
     """Find a global LRC offset by re-aligning the lyrics at a range of shifts.
 
@@ -520,6 +569,12 @@ def sweep_lrc_offset(
     and its neighbours, `fine_step` apart (or out to `fine_reach` either side),
     and the best of both passes wins. Without `fine_around_zero`, the fine pass
     is skipped when the coarse best is no shift at all, which is most songs.
+
+    Shifts further out than `max_shift` are tried only around the one that puts
+    the first lyric on the first singing (_singing_start_shifts).
+
+    `known_scores` are an earlier sweep's. If the LRC as-is still scores what
+    it did then, they're kept instead of measured again.
 
     `should_stop` is asked before each alignment; True raises SweepInterrupted.
 
@@ -542,6 +597,8 @@ def sweep_lrc_offset(
     device = _resolve_alignment_device(device)
     y, sr = load_sung_vocals(vocals_path)
     audio = librosa.resample(y, orig_sr=sr, target_sr=16000).astype(np.float32)
+
+    start_shifts = _singing_start_shifts(lrc_content, vocals_path, step)
 
     scores: dict[float, float] = {}
     activity_started = False
@@ -579,12 +636,29 @@ def sweep_lrc_offset(
                 if word_scores:
                     scores[shift] = sum(word_scores) / len(word_scores)
 
-        score_shifts(_sweep_shifts(max_shift, step))
+        score_shifts([0.0])
+        reused = (
+            known_scores is not None
+            and 0.0 in known_scores
+            and 0.0 in scores
+            and abs(scores[0.0] - known_scores[0.0]) <= KNOWN_SCORE_TOLERANCE
+        )
+        if known_scores is not None and reused:
+            scores = {**known_scores, 0.0: scores[0.0]}
+        else:
+            score_shifts(_sweep_shifts(max_shift, step))
+        if scores:
+            lowest, highest = min(scores), max(scores)
+            start_shifts = [s for s in start_shifts if not lowest <= s <= highest]
+            score_shifts(start_shifts)
         if fine_step and 0.0 in scores:
             coarse_best = pick_best_lrc_shift(scores)["shift"]
-            if coarse_best != 0.0 or fine_around_zero:
+            from_start = coarse_best in start_shifts
+            # Scores kept from an earlier sweep include its fine pass.
+            if from_start or (not reused and (coarse_best != 0.0 or fine_around_zero)):
+                furthest = float("inf") if from_start else max_shift
                 score_shifts(
-                    _fine_shifts(coarse_best, step, fine_step, max_shift, fine_reach)
+                    _fine_shifts(coarse_best, step, fine_step, furthest, fine_reach)
                 )
     except SweepInterrupted:
         raise

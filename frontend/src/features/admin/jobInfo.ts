@@ -65,7 +65,7 @@ export const JOB_INFO: Record<JobKind, JobInfo> = {
   lrc_offset: {
     name: "LRC offset sweep",
     description:
-      "Checks whether each song's whole LRC is early or late, by up to 12 seconds, on the GPU (about half a minute per song). It changes nothing: shifts it finds are listed on Compare word timing to listen to, and Apply shifts them.",
+      "Checks whether each song's whole LRC is early or late, on the GPU (up to a minute per song, less if it was checked before). It changes nothing: shifts it finds are listed on Compare word timing to listen to, and Apply shifts them.",
     unit: ["song", "songs"],
   },
   long_lyric_lines: {

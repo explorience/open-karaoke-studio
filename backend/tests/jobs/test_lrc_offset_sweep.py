@@ -214,3 +214,9 @@ class TestApply:
 
         assert result["rejected"] == 1
         assert _song(OFF).synced_lyrics == LRC
+
+
+def test_known_scores_follow_an_applied_shift():
+    layer = {"scores": {"-4.0": 0.6, "0.0": 0.4}, "applied_shift": -4.0}
+    assert lrc_offset_layer.known_scores(layer) == {0.0: 0.6, 4.0: 0.4}
+    assert lrc_offset_layer.known_scores({"failed": True}) is None

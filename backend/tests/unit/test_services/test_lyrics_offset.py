@@ -102,6 +102,7 @@ def fake_alignment(monkeypatch):
         "load_sung_vocals",
         lambda _path: (np.zeros(16000, dtype=np.float32), 16000),
     )
+    monkeypatch.setattr(lyrics_offset, "_singing_start", lambda _path: None)
 
 
 @pytest.mark.parametrize("lrc_error", [-6.0, -2.5, 1.5, 4.0, 9.0])
@@ -257,3 +258,104 @@ def test_wide_sweep_skips_the_fine_pass_when_no_shift_wins(fake_alignment, tmp_p
     assert sweep is not None
     assert sweep["shift"] == 0.0
     assert len(sweep["scores"]) == 25
+
+
+# ---------------------------------------------------------------------------
+# sweep_lrc_offset — the start of the singing, and an earlier sweep's scores
+# ---------------------------------------------------------------------------
+
+LIBRARY_SWEEP = {
+    "device": "cpu",
+    "max_shift": 12.0,
+    "step": 1.0,
+    "fine_step": 0.1,
+    "fine_reach": 0.5,
+    "fine_around_zero": False,
+}
+
+
+def _lrc_off_by(lrc_error):
+    return "\n".join(
+        f"[00:{start + lrc_error:05.2f}]line number {i}"
+        for i, start in enumerate(TRUE_VOCAL_STARTS)
+    )
+
+
+def test_an_lrc_further_off_than_the_sweep_is_put_on_the_start_of_the_singing(
+    fake_alignment, monkeypatch, tmp_path
+):
+    """Queen "We Will Rock You": 23.6 s late, and the stem starts 0.9 s early."""
+    monkeypatch.setattr(lyrics_offset, "_singing_start", lambda _path: 9.1)
+    lrc = "[00:00.00]♪\n[00:01.00]Lyrics by: Brian May\n" + _lrc_off_by(23.6)
+    # The fake scores segments in order, so leave the credits out of its way.
+    monkeypatch.setattr(
+        lyrics_offset,
+        "parse_lrc_lines",
+        lambda content: [
+            line for line in parse_lrc_lines(content) if "line" in line["text"]
+        ],
+    )
+
+    sweep = sweep_lrc_offset(lrc, tmp_path / "vocals.mp3", **LIBRARY_SWEEP)
+
+    assert sweep is not None
+    assert sweep["shift"] == pytest.approx(-23.6, abs=0.11)
+    assert sweep["score"] > 0.95
+
+
+def test_the_first_lyric_is_past_credits_and_music_notes():
+    lrc = "[00:00.00]♪\n[00:01.00]作词 : Someone\n[00:07.50]Hello there"
+    assert lyrics_offset._first_lyric_start(lrc) == 7.5
+
+
+def test_singing_that_starts_before_the_first_lyric_doesnt_move_a_right_lrc(
+    fake_alignment, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(lyrics_offset, "_singing_start", lambda _path: 40.0)
+
+    sweep = sweep_lrc_offset(_lrc_off_by(0.0), tmp_path / "vocals.mp3", **LIBRARY_SWEEP)
+
+    assert sweep is not None
+    assert sweep["shift"] == 0.0
+    # 25 coarse shifts and 5 around the start of the singing.
+    assert len(sweep["scores"]) == 30
+
+
+def _counting_alignments(monkeypatch):
+    whisperx, calls = sys.modules["whisperx"], []
+    align = whisperx.align
+    monkeypatch.setattr(
+        whisperx, "align", lambda *a, **k: (calls.append(1), align(*a, **k))[1]
+    )
+    return calls
+
+
+def test_an_earlier_sweeps_scores_are_kept_while_the_lrc_scores_the_same(
+    fake_alignment, monkeypatch, tmp_path
+):
+    vocals, lrc = tmp_path / "vocals.mp3", _lrc_off_by(2.3)
+    first = sweep_lrc_offset(lrc, vocals, **LIBRARY_SWEEP)
+    assert first is not None
+    calls = _counting_alignments(monkeypatch)
+
+    again = sweep_lrc_offset(lrc, vocals, known_scores=first["scores"], **LIBRARY_SWEEP)
+
+    assert again == first
+    assert len(calls) == 1
+
+
+def test_an_earlier_sweeps_scores_are_dropped_when_the_lrc_scores_differently(
+    fake_alignment, monkeypatch, tmp_path
+):
+    calls = _counting_alignments(monkeypatch)
+
+    sweep = sweep_lrc_offset(
+        _lrc_off_by(2.0),
+        tmp_path / "vocals.mp3",
+        known_scores={0.0: 0.9, 5.0: 0.99},
+        **LIBRARY_SWEEP,
+    )
+
+    assert sweep is not None
+    assert sweep["shift"] == -2.0
+    assert len(calls) == 35

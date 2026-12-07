@@ -378,7 +378,7 @@ flowchart TB
     WSweep -->|yes| Offset
     WSweep -->|no| OK["ok<br/><i>store that LRC + its words</i>"]
     OK -.->|"queued, low priority"| Check["whole-song shift check"]
-    Score -->|none| Sweep["Offset sweep on the best one<br/><i>±12s in 0.5s steps</i>"]
+    Score -->|none| Sweep["Offset sweep on the best one<br/><i>±12s in 0.5s steps, and around<br/>the start of the singing</i>"]
     Sweep --> SweepOk{"gain ≥ 0.03<br/>and score ≥ 0.3?"}
     SweepOk -->|yes| Offset["offset_corrected"]
     SweepOk -->|no| RetimeL["Re-time candidates from ASR"] --> RT3{"fit?"}
@@ -804,7 +804,7 @@ layer ([lrc_offset_layer.py](https://github.com/spencerfrost/open-karaoke-studio
 
 ```mermaid
 flowchart LR
-    Sweep["missing / all<br/><i>re-align at −12…+12 s in 1 s steps,<br/>then 0.1 s steps within 0.5 s<br/>of a best shift that isn't 0</i>"] --> Gate{"passes the waterfall's gate<br/>and gains ≥ 0.07?"}
+    Sweep["missing / all<br/><i>re-align at −12…+12 s in 1 s steps<br/>and around the start of the singing,<br/>then 0.1 s steps within 0.5 s<br/>of a best shift that isn't 0</i>"] --> Gate{"passes the waterfall's gate<br/>and gains ≥ 0.07?"}
     Gate -->|no| Kept["layer stored,<br/>nothing waiting"]
     Gate -->|yes| Waiting["layer stored with the shifted words;<br/>lrc_offset_pending_shift set"]
     Waiting --> Compare["Compare word timing:<br/>today's timing vs shifted"]
@@ -816,6 +816,15 @@ flowchart LR
   shift when it passes, and answers from Compare word timing), with `lrc_offset_version`,
   `lrc_offset_lrc_md5` (the synced lyrics it measured) and `lrc_offset_pending_shift`. Most
   songs take 25 alignments, about half a minute on the GPU.
+- **The start of the singing suggests a shift.** An LRC made for another version of the song can
+  be off by more than 12 s (Queen "We Will Rock You" was 24 s late). So every sweep also tries the
+  shift that puts the first lyric (past credits and "♪" lines) on the first second-long run of
+  lead singing, and the shifts within 2 s of it, when that's outside what it already tried. The
+  first singing can be an "ooh", talking or a leaked guitar, so it's only tried: the scores and
+  the gate decide.
+- **Scores are kept while they hold.** The job passes the song's stored scores back to the sweep
+  (moved by the shift, if one was applied). If the LRC as it is scores within 0.002 of what it did
+  then, only the new shifts are aligned.
 - **The gate is the waterfall's, plus a higher gain.** A shift must pass
   `_offset_rejection_reason` (a shift other than 0, a gain of at least 0.03 and a score of at
   least 0.3) and gain at least `APPLY_MIN_GAIN` (0.07). These songs already align, so a wrong
