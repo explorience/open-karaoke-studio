@@ -378,6 +378,9 @@ flowchart TB
     WSweep -->|yes| Offset
     WSweep -->|no| OK["ok<br/><i>store that LRC + its words</i>"]
     OK -.->|"queued, low priority"| Check["whole-song shift check"]
+    Check -.-> Heard["check against the singing"]
+    Offset -.-> Heard
+    Retimed -.-> Heard
     Score -->|none| Sweep["Offset sweep on the best one<br/><i>±12s in 0.5s steps, and around<br/>the start of the singing</i>"]
     Sweep --> SweepOk{"gain ≥ 0.03<br/>and score ≥ 0.3?"}
     SweepOk -->|yes| Offset["offset_corrected"]
@@ -413,6 +416,11 @@ The rules behind those boxes:
   - Hand-picked lyrics, AI transcripts and lyrics re-timed from the recording aren't checked.
   - Aligning the song again keeps a shift found before, as long as it still scores at least 0.03
     better than the lyrics as found.
+
+- **The check against the singing comes last.** `check_song_lyrics_heard`, also on
+  `lyrics_backfill`, runs [its library job's](#check-lyrics-against-the-singing-job) check on the
+  one song: after the shift check, or straight away for lyrics that were shifted or re-timed. It
+  makes way and waits for the stage the same way.
 
 - **Real lyrics beat the song's own AI transcript.** A transcribed song's transcript is one of
   its options, and it's synced, so on its own it would always beat lyrics a source found as plain
@@ -841,6 +849,43 @@ flowchart LR
 - **A changed LRC makes the sweep stale**: `missing` sweeps the song again, and `apply` skips it.
 - The job runs song by song inside one task on the enrichment worker, so it stops, pauses and
   resumes between songs, and a full GPU waits a minute and tries the song again (three times).
+
+### Check lyrics against the singing job
+
+The alignment score can't tell whether the right words are on screen at the right time. Lyrics
+made for another version, or that drift, still find something to fit in each line's window:
+"Skyfall" scored 0.40 with 1% of its words on time. This job (`batch_check_lyrics_heard`, kind
+`lyrics_heard`) transcribes the vocals without looking at the lyrics and compares the two
+([lyrics_heard.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_heard.py),
+per-song work in [lyrics_heard_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lyrics_heard_tasks.py)):
+
+```mermaid
+flowchart LR
+    Listen["transcribe the vocals<br/><i>kept on the song</i>"] --> Share{"share of heard words<br/>on screen within 1 s"}
+    Share -->|"80% or more"| Good["good<br/><i>left alone</i>"]
+    Share -->|less| Try["search for other copies, then try each<br/>as found, moved, and<br/>timed from the recording"]
+    Try --> Better{"one clearly better?"}
+    Better -->|no| Keep["no_better<br/><i>left alone</i>"]
+    Better -->|yes| Switch["switched<br/><i>old lyrics stay an option</i>"]
+```
+
+- **What counts.** Words the transcriber placed with a score of at least 0.4, without oohs and
+  yeahs. A perfect song doesn't reach 100%, since the transcriber mishears words too. With fewer
+  than 30 such words the job can't tell and changes nothing.
+- **Clearly better** means at least 10 points more of the heard words on time (15 when the times
+  were worked out from the same transcript), and at least 40% in all. The copy's alignment score
+  and the share of its own words that are sung may each drop by 0.05 at most, so extra words
+  nobody sings don't win.
+- **Written line times are preferred.** Between copies that do about as well, one as found beats a
+  moved one, and that beats times worked out from the recording.
+- **A copy dropped for its length is tried too.** The length is a guess at whether it's the same
+  recording; here it's measured.
+- **Nothing is lost.** The replaced lyrics stay an option with the timing they had. A moved or
+  re-timed copy is an option of its own, labelled "Timed from the recording".
+- **Left alone:** lyrics people picked, AI transcripts, and a song on stage (the next run takes it).
+- **Stored** as `songs.lyrics_heard` (JSON: the transcript, what was decided and the numbers), with
+  `lyrics_heard_version` and `lyrics_heard_lrc_md5`. `missing` checks songs never checked or whose
+  lyrics changed since; `all` checks every song. Neither transcribes the same vocals file twice.
 
 ### Long lyric lines job
 

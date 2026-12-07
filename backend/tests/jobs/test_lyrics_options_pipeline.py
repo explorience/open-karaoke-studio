@@ -201,6 +201,8 @@ def test_a_shift_found_before_is_kept_while_it_still_helps(
     assert result["status"] == ("offset_corrected" if kept else "ok")
     # A shift that stopped helping is looked for again.
     assert shift_check_queue.called is not kept
+    # One that's kept goes straight to the check against the singing.
+    assert shift_check_queue.heard_check.called is kept
 
 
 def test_lyrics_the_song_had_before_options_are_kept_as_one(

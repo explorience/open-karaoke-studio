@@ -37,7 +37,7 @@ USABLE_STATUSES = ("found", "timed", "untimed")
 # Lyrics the song itself had, a person gave or the recording was transcribed
 # into: never dropped by the found-step checks (they're about search results
 # for other versions), only ranked.
-OWN_SOURCES = ("stored", "person", "transcript")
+OWN_SOURCES = ("stored", "recording", "person", "transcript")
 
 
 class OptionNotUsable(Exception):
@@ -175,11 +175,82 @@ def capture_current_option(db: Session, song: DbSong) -> Optional[LyricsOption]:
     return current
 
 
+def option_for_replacement(
+    db: Session,
+    song: DbSong,
+    *,
+    lrc: str,
+    alignment: dict[str, Any],
+    option_id: Optional[int],
+    provider: str,
+) -> LyricsOption:
+    """The option for lyrics about to replace the ones on screen, with its timing.
+
+    `option_id` is the option they are as found; without one they get a
+    "recording" option. The lyrics on screen stay an option with the timing
+    they have now, so people can switch back. Doesn't commit.
+    """
+    repo = LyricsOptionRepository(db)
+    replaced = capture_current_option(db, song)
+    if replaced is not None and replaced.id == option_id:
+        # The same option with other line times: its own timing is about to
+        # change, so what's on screen gets a row.
+        kept = repo.add(
+            LyricsOption(
+                song_id=song.id,
+                source="stored",
+                kind="synced",
+                content=str(song.synced_lyrics),
+                words_key=replaced.words_key,
+                status="found",
+            )
+        )
+        _score_found(kept, song, set())
+        shown = _stored_alignment(song)
+        if shown is not None:
+            _set_found_timing(kept, str(song.synced_lyrics), shown)
+
+    option = (
+        repo.get(str(song.id), option_id, with_timing=True)
+        if option_id is not None
+        else next(
+            (
+                o
+                for o in repo.for_song(str(song.id), with_timing=True)
+                if o.source == "recording" and o.content == lrc
+            ),
+            None,
+        )
+    )
+    if option is None:
+        option = repo.add(
+            LyricsOption(
+                song_id=song.id,
+                source="recording",
+                provider=provider,
+                kind="synced",
+                content=lrc,
+                words_key=lyrics_words_key(lrc, "synced"),
+                status="found",
+            )
+        )
+        _score_found(option, song, set())
+    option.drop_reason = None
+    _set_found_timing(option, lrc, alignment)
+    db.flush()
+    return option
+
+
 def _stored_alignment(song: DbSong) -> Optional[dict[str, Any]]:
-    if not song.word_synced_lyrics:
+    return parse_alignment(song.word_synced_lyrics)
+
+
+def parse_alignment(word_synced_lyrics: Any) -> Optional[dict[str, Any]]:
+    """A stored word timing, or None when there's none with words in it."""
+    if not word_synced_lyrics:
         return None
     try:
-        payload = json.loads(str(song.word_synced_lyrics))
+        payload = json.loads(str(word_synced_lyrics))
     except (TypeError, ValueError):
         return None
     if not isinstance(payload, dict) or not payload.get("words"):
@@ -321,24 +392,26 @@ def best_usable(options: list[LyricsOption], kind: Optional[str] = None):
 # --- the alignment job's side ---------------------------------------------
 
 
+def option_attempt(option: LyricsOption) -> dict[str, Any]:
+    return {
+        "content": option.content,
+        "source_type": option.kind,
+        "source": attempt_source(option),
+        "persist": True,
+        "option_id": option.id,
+        "confidence": option.confidence,
+        # What was known before listening: the ranking weighs this with the
+        # alignment score, and an option timed before already has that
+        # score inside `confidence`.
+        "found_confidence": found_confidence_of(option),
+        "matched_video": bool(option.matched_video),
+    }
+
+
 def attempts_from_options(options: list[LyricsOption]) -> list[dict[str, Any]]:
     """Alignment attempts for the usable options, most confident first."""
     return [
-        {
-            "content": option.content,
-            "source_type": option.kind,
-            "source": attempt_source(option),
-            "persist": True,
-            "option_id": option.id,
-            "confidence": option.confidence,
-            # What was known before listening: the ranking weighs this with the
-            # alignment score, and an option timed before already has that
-            # score inside `confidence`.
-            "found_confidence": found_confidence_of(option),
-            "matched_video": bool(option.matched_video),
-        }
-        for option in options
-        if option.status in USABLE_STATUSES
+        option_attempt(option) for option in options if option.status in USABLE_STATUSES
     ]
 
 

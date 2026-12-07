@@ -523,6 +523,49 @@ def batch_sweep_lrc_offsets(
     return {"mode": mode, "processed": sum(counts.values()), **counts}
 
 
+@celery.task(name="batch_check_lyrics_heard")
+def batch_check_lyrics_heard(
+    mode: str = "missing", run_id: Optional[int] = None
+) -> dict:
+    """Batch task: check each song's lyrics against what's sung, and switch to a
+    copy that fits clearly better.
+
+    Transcribes each song on the GPU once and keeps the transcript. One song
+    after another inside this task, so it stops, pauses and resumes between
+    songs. A song on stage is left for the next run. See services/lyrics_heard.
+    """
+    from app.services.gpu_memory import free_cached_gpu_memory
+
+    from .lrc_offset_tasks import SongOnStage
+    from .lyrics_heard_tasks import check_lyrics_heard
+
+    counts: dict[str, int] = {}
+
+    with tracked_run(run_id) as run:
+        song_ids = run.begin(lambda: _select("lyrics_heard", mode))
+        logger.info("batch_check_lyrics_heard: %d songs (mode=%s)", len(song_ids), mode)
+        for i, song_id in enumerate(run.each(song_ids), 1):
+            try:
+                outcome = check_lyrics_heard(song_id, again=mode == "all")
+            except SongOnStage:
+                outcome = "on_stage"
+            except Exception:
+                logger.error(
+                    "batch_check_lyrics_heard: song %s failed", song_id, exc_info=True
+                )
+                outcome = "error"
+            free_cached_gpu_memory()
+            counts[outcome] = counts.get(outcome, 0) + 1
+            run.song_done(ok=outcome != "error")
+            if i % 25 == 0:
+                logger.info(
+                    "batch_check_lyrics_heard: %d/%d done %s", i, len(song_ids), counts
+                )
+
+    logger.info("batch_check_lyrics_heard: done (mode=%s) — %s", mode, counts)
+    return {"mode": mode, "processed": sum(counts.values()), **counts}
+
+
 @celery.task(name="batch_split_long_lyric_lines")
 def batch_split_long_lyric_lines(
     mode: str = "missing", run_id: Optional[int] = None

@@ -56,6 +56,7 @@ SOURCE_LABELS = {
     "genius": "Genius",
     "web": "Found on the web",
     "stored": "Saved lyrics",
+    "recording": "Timed from the recording",
     "transcript": "Written by AI",
     "person": "Added by someone",
 }

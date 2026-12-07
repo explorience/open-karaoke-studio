@@ -25,6 +25,7 @@ from app.services.lyrics_analysis import parse_lrc_lines
 SOURCE_PRIOR = {
     "person": 0.7,
     "youtube_music": 0.6,
+    "recording": 0.6,
     "lrclib": 0.5,
     "musixmatch": 0.5,
     "stored": 0.45,

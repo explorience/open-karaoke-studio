@@ -42,6 +42,7 @@ celery = Celery(
         "app.jobs.lyrics_tasks",
         "app.jobs.lyrics_line_tasks",
         "app.jobs.lrc_offset_tasks",
+        "app.jobs.lyrics_heard_tasks",
         "app.jobs.batch_tasks",
         "app.jobs.metadata_tasks",
         "app.jobs.lyrics_dispatch",
@@ -80,6 +81,7 @@ celery.conf.update(
         "align_song_lyrics": {"queue": "lyrics"},
         "align_lyrics_words": {"queue": "lyrics"},
         "check_song_lyrics_shift": {"queue": "lyrics_backfill"},
+        "check_song_lyrics_heard": {"queue": "lyrics_backfill"},
         "fingerprint_single_song": {"queue": "enrichment"},
         "enrich_song_artist_credits": {"queue": "enrichment"},
         "batch_fingerprint_songs": {"queue": "enrichment"},
@@ -93,6 +95,7 @@ celery.conf.update(
         "batch_align_lyrics": {"queue": "enrichment"},
         "batch_rebuild_artist_credits": {"queue": "enrichment"},
         "batch_sweep_lrc_offsets": {"queue": "enrichment"},
+        "batch_check_lyrics_heard": {"queue": "enrichment"},
         "batch_split_long_lyric_lines": {"queue": "enrichment"},
         "batch_upgrade_audio_source": {"queue": "enrichment"},
         # Runs on the worker that aligned lyrics, after the song it's on.

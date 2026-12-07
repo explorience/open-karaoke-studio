@@ -1293,7 +1293,7 @@ def align_song_lyrics(
             _save_word_timing_version(song_id, result)
             # The vocal range reads the lyrics' line times, so it waits for them.
             queue_vocal_range_if_ready(song_id)
-            _queue_shift_check(song_id, result)
+            _queue_lyrics_checks(song_id, result)
             return result
         log_lyrics_event(
             song_id,
@@ -1690,21 +1690,27 @@ def _store_known_shift(
     }
 
 
-def _queue_shift_check(song_id: str, result: Mapping[str, Any]) -> None:
-    """Queue the whole-song shift check for lyrics a search found, now they're stored.
+def _queue_lyrics_checks(song_id: str, result: Mapping[str, Any]) -> None:
+    """Queue the checks of lyrics a search found, now they're stored.
 
-    Not for a transcript, whose times come from this recording, or for lyrics
-    stored any other way (hand-picked, or re-timed from the recording).
+    Lyrics stored with their own line times get the whole-song shift check,
+    which queues the check against the singing once it's done. Shifted and
+    re-timed ones only get the second. A transcript, whose words and times
+    come from this recording, and hand-picked lyrics get neither.
     """
+    status = result.get("status")
     if (
-        result.get("status") != "ok"
+        status not in {"ok", "offset_corrected", "retimed"}
         or result.get("option_id") is None
         or _is_transcript_attempt(result)
     ):
         return
-    from .lyrics_dispatch import queue_lyrics_shift_check
+    from .lyrics_dispatch import queue_lyrics_heard_check, queue_lyrics_shift_check
 
-    queue_lyrics_shift_check(song_id)
+    if status == "ok":
+        queue_lyrics_shift_check(song_id)
+    else:
+        queue_lyrics_heard_check(song_id)
 
 
 def _sync_options_after_run(song_id: str, result: Mapping[str, Any]) -> None:
@@ -2172,7 +2178,7 @@ def _align_song_lyrics(
 
         # A whole-song shift found before is kept. Looking for a new one takes
         # about 25 alignments, so that waits until these lyrics are stored
-        # (_queue_shift_check).
+        # (_queue_lyrics_checks).
         if passing:
             idx, attempt, result = passing[0]
             shifted = _store_known_shift(

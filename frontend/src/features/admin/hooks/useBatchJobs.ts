@@ -12,6 +12,7 @@ export type JobKind =
   | "artist_images"
   | "lyrics_alignment"
   | "lrc_offset"
+  | "lyrics_heard"
   | "long_lyric_lines"
   | "audio_source"
   | "artist_credits";

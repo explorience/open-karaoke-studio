@@ -187,6 +187,7 @@ class TestListJobs:
             "lyrics_alignment",
             "artist_credits",
             "lrc_offset",
+            "lyrics_heard",
             "long_lyric_lines",
             "audio_source",
         }

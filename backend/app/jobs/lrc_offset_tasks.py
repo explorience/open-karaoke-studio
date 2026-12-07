@@ -425,10 +425,13 @@ def check_song_lyrics_shift(self, song_id: str) -> dict:
     Runs on the low-priority lyrics queue. Someone waiting for lyrics sends it
     back to that queue; a song on stage or a full GPU has it look again in a
     minute. A measured shift is kept on the song, so looking again is cheap.
+    The check against the singing (check_song_lyrics_heard) comes after it.
     """
     from app.services.gpu_memory import free_cached_gpu_memory, is_cuda_out_of_memory
     from app.services.lyrics_offset import SweepInterrupted
     from app.services.lyrics_timing import log_lyrics_event
+
+    from .lyrics_dispatch import queue_lyrics_heard_check
 
     started = time.perf_counter()
     countdown = SHIFT_CHECK_WAIT_SECONDS
@@ -455,4 +458,5 @@ def check_song_lyrics_shift(self, song_id: str) -> dict:
         and self.request.retries < self.max_retries
     ):
         raise self.retry(countdown=countdown)
+    queue_lyrics_heard_check(song_id)
     return {"status": outcome, "song_id": song_id}

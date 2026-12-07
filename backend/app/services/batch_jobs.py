@@ -262,6 +262,14 @@ JOBS: dict[str, BatchJob] = {
             covered=_songs_with_synced_lyrics,
             missing=_songs_with_synced_lyrics,
         ),
+        # Likewise from lyrics_heard.
+        BatchJob(
+            kind="lyrics_heard",
+            task_name="batch_check_lyrics_heard",
+            modes=("missing", "all"),
+            covered=_songs_with_synced_lyrics,
+            missing=_songs_with_synced_lyrics,
+        ),
     ]
 }
 
@@ -307,6 +315,10 @@ def select_ids(session: Session, kind: str, mode: str) -> list[Any]:
         from app.services import lrc_offset_layer
 
         return list(lrc_offset_layer.select_ids(session, mode))
+    if kind == "lyrics_heard":
+        from app.services import lyrics_heard
+
+        return list(lyrics_heard.select_ids(session, mode))
     if kind == "long_lyric_lines":
         return _long_lyric_line_ids(session)
     query = job.rows(session, mode)
@@ -354,6 +366,10 @@ def job_summary(session: Session, job: BatchJob) -> dict:
         from app.services import lrc_offset_layer
 
         return lrc_offset_layer.summary(session)
+    if job.kind == "lyrics_heard":
+        from app.services import lyrics_heard
+
+        return lyrics_heard.summary(session)
     if job.kind == "long_lyric_lines":
         covered = job.covered(session).count()
         missing = len(_long_lyric_line_ids(session))

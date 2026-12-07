@@ -68,6 +68,12 @@ export const JOB_INFO: Record<JobKind, JobInfo> = {
       "Checks whether each song's whole LRC is early or late, on the GPU (up to a minute per song, less if it was checked before). It changes nothing: shifts it finds are listed on Compare word timing to listen to, and Apply shifts them.",
     unit: ["song", "songs"],
   },
+  lyrics_heard: {
+    name: "Check lyrics against the singing",
+    description:
+      "Listens to each song on the GPU and checks that the right words are on screen when they're sung. When they aren't, it tries the other lyrics it can find, moving them, and timing them from the recording, and switches if one is clearly better. Lyrics people picked are left alone, and the old lyrics stay in the song's lyrics options.",
+    unit: ["song", "songs"],
+  },
   long_lyric_lines: {
     name: "Long lyric lines",
     description:

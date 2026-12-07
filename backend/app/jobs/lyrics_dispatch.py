@@ -148,6 +148,19 @@ def queue_lyrics_shift_check(song_id: str) -> None:
         )
 
 
+def queue_lyrics_heard_check(song_id: str) -> None:
+    """Queue the check of the song's lyrics against the singing, behind every
+    song waiting for lyrics. Never raises: the lyrics are already stored."""
+    try:
+        celery.send_task(
+            "check_song_lyrics_heard", args=[song_id], queue=LYRICS_BACKFILL_QUEUE
+        )
+    except Exception:
+        logger.warning(
+            "Couldn't queue the lyrics check for song %s", song_id, exc_info=True
+        )
+
+
 def someone_is_waiting_for_lyrics() -> bool:
     """Whether a run is waiting on the `lyrics` queue (not the backfill one)."""
     try:

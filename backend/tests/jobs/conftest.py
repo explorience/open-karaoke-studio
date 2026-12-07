@@ -59,7 +59,7 @@ def library(tmp_path):
 
 @pytest.fixture(autouse=True)
 def shift_check_queue():
-    """Lyrics jobs never ask the real lyrics sites, or queue a shift check.
+    """Lyrics jobs never ask the real lyrics sites, or queue the checks after a run.
 
     Tests that want options found patch `find_options` themselves; tests that
     want to see the check queued take this fixture, which is its mock.
@@ -67,6 +67,8 @@ def shift_check_queue():
     with (
         patch("app.services.lyrics_option_service.find_options", return_value=[]),
         patch("app.services.lyrics_web_search.brave_api_key", return_value=""),
+        patch("app.jobs.lyrics_dispatch.queue_lyrics_heard_check") as heard_check,
         patch("app.jobs.lyrics_dispatch.queue_lyrics_shift_check") as queue_check,
     ):
+        queue_check.heard_check = heard_check
         yield queue_check

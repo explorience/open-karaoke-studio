@@ -35,6 +35,8 @@ class LyricsOption(Base):
     )
     # "youtube_music", "lrclib", "musixmatch", "netease", "megalobiz",
     # "genius", "web" (a page found by web search), "stored" (lyrics the song had before options existed),
+    # "recording" (a copy whose line times were worked out from the recording;
+    # `provider` is the source of its words),
     # "transcript" (AI transcript of the recording), "person" (pasted or
     # picked from search).
     source: Mapped[str] = mapped_column(String, nullable=False)
