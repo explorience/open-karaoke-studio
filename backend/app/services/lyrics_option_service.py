@@ -55,6 +55,9 @@ def song_search(song: DbSong) -> SongSearch:
 
 
 def option_label(option: LyricsOption) -> str:
+    # A song can have lyrics from several web pages.
+    if option.source == "web" and option.provider:
+        return f"Found on {option.provider}"
     return SOURCE_LABELS.get(str(option.source), str(option.source))
 
 

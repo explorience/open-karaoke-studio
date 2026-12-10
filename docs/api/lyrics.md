@@ -269,7 +269,7 @@ Options that can go on screen, most confident first (dropped and rejected ones a
 
 `lrc` is the LRC to show (for an untimed synced option, its own line times); `shiftedLrc` the
 same moved by a whole-song shift that lined it up better (`shift` seconds). `plain` is set for
-plain options.
+plain options. Lyrics from a web page are labelled with its site ("Found on genius.com").
 
 ### Use an Option
 

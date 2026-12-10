@@ -98,6 +98,17 @@ def _in_session(client, session_id="sess-1"):
         app.dependency_overrides[require_host_or_session_member] = previous
 
 
+def test_web_lyrics_are_named_after_their_site(client):
+    song_id = _song(client)
+    _option(song_id, "web", "synced", LRC_A, 0.7, provider="band.example")
+    _option(song_id, "web", "synced", LRC_B, 0.5)
+    options = client.get(f"/api/lyrics/songs/{song_id}/options").json()
+    assert [o["label"] for o in options] == [
+        "Found on band.example",
+        "Found on the web",
+    ]
+
+
 def test_options_are_listed_most_confident_first_without_dropped_ones(client):
     song_id = _song(client)
     a = _option(song_id, "lrclib", "synced", LRC_A, 0.5)

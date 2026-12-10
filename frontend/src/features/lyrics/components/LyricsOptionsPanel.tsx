@@ -22,6 +22,7 @@
  */
 
 import React, { useMemo } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -98,10 +99,13 @@ const OptionColumn: React.FC<{
         : "border-glass-border/30 bg-glass/10",
     )}
   >
-    <div className="flex flex-col">
+    {/* Set apart from the lyrics, or the note reads as their first line. */}
+    <div className="flex flex-col items-start gap-1.5 border-b border-glass-border/30 pb-3">
       <span className="text-base font-semibold">{column.title}</span>
       {column.note && (
-        <span className="text-sm text-foreground-dim">{column.note}</span>
+        <Badge variant={column.onScreen ? "default" : "secondary"}>
+          {column.note}
+        </Badge>
       )}
     </div>
     <div className="min-h-0 shrink grow basis-[11rem] overflow-hidden">
