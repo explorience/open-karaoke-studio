@@ -261,6 +261,12 @@ def persist_session_playback_state(
             )
             if session is not None:
                 turn_moved = turn_service.retake_turn(db, session, playback_state)
+                if turn_moved:
+                    logger.info(
+                        "Session %s: the song played after all (Try Again), "
+                        "turn taken again",
+                        session_id,
+                    )
 
         if current_time is not None:
             record_finished_if_due(db, playback_state)
@@ -290,6 +296,12 @@ def record_song_failed(session_id: str) -> bool:
         playback_state.is_playing = False
         turn_moved = turn_service.give_back_turn(db, session, playback_state)
         db.commit()
+        logger.warning(
+            "Session %s: the stage couldn't load the song (queue item %s)%s",
+            session_id,
+            playback_state.current_queue_item_id,
+            ", turn given back" if turn_moved else "",
+        )
     return turn_moved
 
 

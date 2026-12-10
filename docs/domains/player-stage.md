@@ -923,7 +923,6 @@ Who reads which:
 | Reader | Counts |
 |---|---|
 | Recently Sang, Songs You've Sung, the recap playlist, plays on the lyrics feedback page | Finished rows only |
-| The rotation's "first song of the night" (`turn_service._has_sung`) | Any row: a song stopped halfway was still their turn |
 
 So the last song of the night is logged if it got to 90%, and `POST /skip` logs nothing (noted in
 [sessions-realtime.md](sessions-realtime.md#smaller-things)). Rows written before `finished_at`

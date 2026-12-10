@@ -39,6 +39,7 @@ from app.services.roster_service import (
     singer_history,
 )
 from app.services.session_service import deactivate_session, find_host_session
+from app.services.turn_log import log_turn, up_next_id
 from app.services.turn_service import compute_turn
 from app.utils.clock import utc_now
 from app.utils.owner_tag import session_owner_tag
@@ -735,6 +736,16 @@ def create_session(
     raise HTTPException(status_code=500, detail="Failed to create session")
 
 
+def _announce_join(
+    manager: SessionConnectionManager, session_id: str, name: str
+) -> None:
+    """A phone joined under a name, which puts it in the rotation: the TV's
+    "Who's here" list (roster_updated) and its ribbon and turn (queue_updated)
+    both change."""
+    from_thread.run(broadcast_roster_update, manager, session_id, name.strip())
+    from_thread.run(broadcast_queue_update, manager, session_id)
+
+
 @router.post("/join-by-code", response_model=SessionResponse)
 @limiter.limit("10/minute")
 def join_session_by_code(
@@ -742,6 +753,7 @@ def join_session_by_code(
     join_data: SessionJoinByCodeRequest,
     user_agent: Optional[str] = Header(None),
     db: Session = Depends(get_db),
+    manager: SessionConnectionManager = Depends(get_session_manager),
 ):
     """
     Join a session using a 4-character display code.
@@ -791,6 +803,9 @@ def join_session_by_code(
         )
 
     db.commit()
+
+    if display_name:
+        _announce_join(manager, session.session_id, display_name)
 
     # Get all active devices in the session
     active_devices = (
@@ -843,6 +858,7 @@ def join_session_by_id(
     join_data: SessionJoinByIdRequest,
     user_agent: Optional[str] = Header(None),
     db: Session = Depends(get_db),
+    manager: SessionConnectionManager = Depends(get_session_manager),
 ):
     """
     Join a session using the session ID.
@@ -906,6 +922,9 @@ def join_session_by_id(
         )
 
     db.commit()
+
+    if display_name:
+        _announce_join(manager, session.session_id, display_name)
 
     # Get all active devices in the session
     active_devices = (
@@ -1320,6 +1339,13 @@ def skip_turn(
     skipped = turn.performer
     turn_service.skip(db, session, turn)
     db.commit()
+    log_turn(
+        db,
+        session_id,
+        f"{skipped.name}'s turn skipped",
+        skipped.id,
+        up_next_id(db, session_id),
+    )
 
     from_thread.run(broadcast_queue_update, manager, session_id)
     return _performer_response(skipped)
@@ -1368,6 +1394,13 @@ def insert_performer_at_turn(
 
     turn_service.insert_at_turn(db, session, performer)
     db.commit()
+    log_turn(
+        db,
+        session_id,
+        f"{performer.name} added at the turn",
+        turn.performer.id if turn.performer else None,
+        up_next_id(db, session_id),
+    )
 
     if created:
         from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
@@ -1402,6 +1435,13 @@ def remove_performer(
     db.commit()
 
     holder = compute_turn(db, session_id).performer
+    log_turn(
+        db,
+        session_id,
+        f"{performer.name} removed from the rotation",
+        turn.performer.id if turn.performer else None,
+        holder.id if holder else None,
+    )
     # The roster lists active performers only, so pickers need to hear about it.
     from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
     from_thread.run(broadcast_queue_update, manager, session_id)
@@ -1436,6 +1476,13 @@ def restore_performer(
     )
     turn_service.restore(session, performer, point_back)
     db.commit()
+    log_turn(
+        db,
+        session_id,
+        f"undo: {performer.name} back in the rotation",
+        holder.id if holder else None,
+        up_next_id(db, session_id),
+    )
 
     from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
     from_thread.run(broadcast_queue_update, manager, session_id)

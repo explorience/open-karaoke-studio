@@ -211,8 +211,8 @@ name (`localStorage.karaokeDisplayName`), it auto-joins once. Otherwise it asks 
 
 `joinSession(code, "performer", name)` calls
 [`POST /api/sessions/join-by-code`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/sessions.py) (rate-limited to
-10/min). That mints a `rest_xxx` device, creates or reactivates the roster entry for the name, and
-returns the session, including its `owner_tag` (see [The two WebSockets](#the-two-websockets)).
+10/min). That mints a `rest_xxx` device, creates or reactivates the roster entry for the name,
+sends the room `roster_updated` and `queue_updated` (the circle changed), and returns the session, including its `owner_tag` (see [The two WebSockets](#the-two-websockets)).
 The phone stores `{sessionId, deviceId, displayName}` under `karaoke-performer-session`, and from
 then on sends `X-Session-ID` + `X-Device-ID` on every
 request ([`getAuthHeaders`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/hooks/api/useApi.ts)). That header pair is the
@@ -470,7 +470,7 @@ Server → client, beyond the replies above:
 | Message | Sent by | Listened to by |
 |---|---|---|
 | `queue_updated {current, upcoming, items, turn}` | `broadcast_queue_update`, after every queue, turn or roster mutation | `Stage.tsx`, which refetches the queue over REST |
-| `roster_updated {name}` | `broadcast_roster_update`, on a new name, remove, restore | `useRoster`, which invalidates `["roster", code]` |
+| `roster_updated {name}` | `broadcast_roster_update`, on a new name, a phone joining by name, remove, restore | `useRoster`, which invalidates `["roster", code]` |
 | `session_ended {reason}` | `force_close_session_connections` | `sessionStore` (one listener, re-registered by every session-establishing action): `clearSession()` then a hard navigation to `/`. `endSession()` unregisters it first so the host's own recap modal survives. |
 | `presence_updated {performers: [{performerId, connected, visible, onControls}]}` | `broadcast_presence_update`, on a presence change and when a socket closes | `presenceStore`, read by the stage's `OpenYourPhonePrompt` |
 | `lyrics_changed {song_id}` | `broadcast_lyrics_changed` ([ws/lyrics.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/lyrics.py)), from the lyrics options routes after a switch | `useLyricsSessionSync`, which invalidates `["songs", id]` and `["lyrics", id]` |
@@ -543,7 +543,8 @@ sequenceDiagram
 ```
 
 The TV is the only screen that keeps a live queue. Phones fetch it only while the singer dialog
-is open (`useQueue(…, { enabled: isOpen })`), and no phone listens for `queue_updated`.
+is open on a host's device, to start the picker on whoever's turn it is. The borrowed-phone
+dialog on a guest's phone doesn't fetch it. No phone listens for `queue_updated`.
 
 Adding a song is the one queue action phones take. It also starts any processing the song is
 behind on, so a change to alignment or a new measurement reaches the song before its turn (see
@@ -607,8 +608,7 @@ the item is already `upcoming[0]`.
 | Event | Endpoint | Pointer | Notes |
 |---|---|---|---|
 | Holder's song starts (bumped or not) | `/play` → `record_play` | Advances to the next seat | |
-| Someone else's song starts | `/play` → `record_play` | To the seat after the singer | The turn follows whoever sings. Whoever sat between the holder and them waits a lap. |
-| Someone else's song starts, their first of the night | `/play` → `record_play` | Stays on the holder | They're reseated just ahead of the holder, the way Add performer seats people. A walk-up joins at the end of the circle, so following them would skip everyone in between. "First" means no `performance_history` row for them in this session, finished or not. |
+| Someone else's song starts (from the rail, Next on an empty seat, "Sing it now", a walk-up) | `/play` → `record_play` | Stays on the holder | Their turn, taken early: they're reseated just ahead of the holder, the way Add performer seats people, and keep that seat. Everyone waits that one song and no more; the singer gives up the later seat they had this lap. |
 | Someone else's bumped song starts | `/play` → `record_play` | Stays | An extra song. `bumped_item_id` cleared (for any bumped song) |
 | **Skip my turn** | `/turn/skip` | Advances | Their songs don't move, so each is a lap later. Skipping a bump cancels the bump, and the turn goes back to the holder unless the bump was the holder's own. |
 | **Add performer** | `/turn/insert` | Onto the new person | Every seat ≥ the holder's moves up one, inactive rows included, so an undo still lands in place. Rejects a name already in the circle. |
@@ -617,13 +617,14 @@ the item is already `upcoming[0]`.
 | Rejoin any other way (queue a song under their name, phone join, typed) | `roster_service.mark_active` | — | Goes to the **end** of the circle with a fresh seat. |
 | **Bump** | `/{item_id}/bump` | Untouched | Sets `bumped_item_id`. Owner-only, rotation only, refuses the item that's playing. |
 | The loaded song's audio fails to load | WS `song_failed` → `give_back_turn` | Back to where it was before `/play` | See below. |
-| The loaded song leaves before it played (replaced, `/skip`, removed) | `/play`, `/skip`, `DELETE /{item_id}` → `give_back_turn` | Back to where it was before `/play` | Calling it again after `song_failed` changes nothing. |
-| The song plays after all (Try Again worked) | WS `playback_play` once ready → `retake_turn` | Forward again, to where `/play` put it | Only if it was given back. |
+| The loaded song leaves before it played (replaced, `/skip`, removed) | `/play`, `/skip`, `DELETE /{item_id}` → `give_back_turn` | Back to where it was before `/play` | Once per song: after `song_failed` it changes nothing. |
+| The song plays after all (Try Again worked) | WS `playback_play` once ready → `retake_turn` | Advances from the holder again | Only if it was given back and nothing has moved the pointer since. |
 
 ### A song that never plays
 
-`/play` moves the pointer before anything has played, so a song whose stems 404 or won't decode
-would otherwise cost its singer the turn. The playback state keeps three things for the loaded
+`/play` moves the pointer before anything has played (only for the holder's own song: any other
+song leaves it where it is), so a song whose stems 404 or won't decode would otherwise cost its
+singer the turn. The playback state keeps three things for the loaded
 song: `started`, and `turn_before_play_id` / `turn_after_play_id`, the holder before `/play` and
 the pointer after it.
 
@@ -635,13 +636,14 @@ the pointer after it.
   runs when the stage sends `song_failed`, and when an unstarted song is replaced, skipped or
   removed. It puts the pointer back on the earlier holder, so the handoff screen names the same
   singer, with their next song. It only does so if the pointer is still where `/play` left it and
-  that person is still in the circle: a skip, remove or insert since then stands.
-- **`retake_turn`** undoes the give-back when the song plays after all.
-- A song that never played writes no `performance_history` row, so a walk-up whose first song
-  failed still gets first-song seating on their next one. The seat their failed song gave them
-  is kept: it is just ahead of the holder, and the next song puts them there again.
-- A bumped extra song, or a first song of the night, didn't move the pointer, so there's nothing
-  to give back.
+  that person is still in the circle: a skip, remove or insert since then stands. It happens once
+  per song: giving back clears `turn_after_play_id`. Otherwise a skip after `song_failed` (which
+  lands on the very seat `/play` had chosen) would be undone when the failed song is replaced.
+- **`retake_turn`** undoes the give-back when the song plays after all: the holder sang, so the
+  pointer advances from them, as long as it is still on them.
+- An out-of-turn song that fails keeps the seat it gave its singer, just ahead of the holder.
+- A bumped extra song, or anyone else's song out of turn, didn't move the pointer, so there's
+  nothing to give back.
 
 The broadcast after `song_failed` or `retake_turn` goes out only when the pointer moved.
 
@@ -654,7 +656,13 @@ moment settle on one outcome. There's no locking beyond this.
 and `PUT /reorder` (drag order, which rotation refuses) is the way to edit. The handoff screen and
 the projection are rotation-only. 35 tests in
 [test_turn.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/tests/api/test_turn.py) and 14 in `test_roster.py` pin these
-rules down.
+rules down one at a time.
+[test_karaoke_night.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/tests/integration/test_karaoke_night.py)
+tests them together: it drives whole nights through the real routes and the session socket (the
+TV, phones, the handoff screen, Next, the rail, failed songs, bumps, removes) and checks the
+server after every step against a plain-Python copy of the table above. Seeded random nights mix
+every button, and a fairness check confirms nobody with a song waiting watches someone else sing
+twice. `NIGHT_LOG=<dir>` writes each night's play-by-play.
 
 ## Frontend
 

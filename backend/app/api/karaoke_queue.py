@@ -48,6 +48,7 @@ from app.services.queue_state import (
     song_to_info,
 )
 from app.services.roster_service import resolve_or_create_performer_verbose
+from app.services.turn_log import log_turn, up_next_id
 from app.services.turn_service import forget_turn_undo, give_back_turn, record_play
 from app.ws.connection_manager import SessionConnectionManager
 from app.ws.queue import broadcast_queue_update, broadcast_roster_update
@@ -273,6 +274,12 @@ def add_to_queue(
     db.add(new_item)
     db.commit()
     db.refresh(new_item)
+    logger.info(
+        "Session %s: %s queues %r",
+        session_code,
+        performer.name,
+        song.title,
+    )
 
     if performer_created:
         from_thread.run(broadcast_roster_update, manager, session_code, performer.name)
@@ -321,8 +328,11 @@ def remove_from_queue(
         raise HTTPException(status_code=404, detail="Item not found")
 
     playback_state = get_or_create_playback_state(db, session_code)
+    up_before = up_next_id(db, session_code)
+    what = f"{item.singer_name}'s song removed from the queue"
 
     if playback_state.current_queue_item_id == item.id:
+        what = f"{item.singer_name}'s loaded song removed, nothing loaded"
         give_back_turn(db, session, playback_state)
         playback_state.current_queue_item_id = None
         playback_state.current_song_id = None
@@ -332,10 +342,16 @@ def remove_from_queue(
         playback_state.is_ready = False
         forget_turn_undo(playback_state)
 
+    # The foreign key sets this null too, but only where the database enforces
+    # it (not SQLite without the pragma), and SQLite reuses ids.
+    if session.bumped_item_id == item.id:
+        session.bumped_item_id = None
+
     db.delete(item)
     reindex_upcoming_positions(db, session_code, playback_state.current_queue_item_id)
 
     db.commit()
+    log_turn(db, session_code, what, up_before, up_next_id(db, session_code))
 
     # Broadcast queue update
     from_thread.run(broadcast_queue_update, manager, session_code)
@@ -426,9 +442,17 @@ def bump_queue_item(
     if playback_state.current_queue_item_id == item.id:
         raise HTTPException(status_code=400, detail="That song is already playing")
 
+    up_before = up_next_id(db, session_code)
     session.bumped_item_id = item.id
     db.commit()
     db.refresh(item)
+    log_turn(
+        db,
+        session_code,
+        f"{item.singer_name}'s song bumped to sing next",
+        up_before,
+        up_next_id(db, session_code),
+    )
 
     from_thread.run(broadcast_queue_update, manager, session_code)
 
@@ -464,6 +488,8 @@ def play_queue_item(
 
     playback_state = get_or_create_playback_state(db, session_code)
     is_new_song = playback_state.current_queue_item_id != item.id
+    up_before = up_next_id(db, session_code)
+    what = f"{item.singer_name} starts {item.song.title!r}"
 
     # Remove previous current item from queue once a new current item is loaded
     if is_new_song and playback_state.current_queue_item_id is not None:
@@ -476,6 +502,11 @@ def play_queue_item(
             .first()
         )
         if previous_current_item:
+            if not playback_state.started:
+                what += (
+                    f", replacing {previous_current_item.singer_name}'s song"
+                    " before it played"
+                )
             # A song that never played wasn't anyone's turn, and nobody sang it.
             give_back_turn(db, session, playback_state)
             if playback_state.started:
@@ -490,9 +521,9 @@ def play_queue_item(
     playback_state.duration = item.song.duration or 0
     playback_state.is_ready = False
 
-    # Starting a song is the only thing that moves the pointer on its own: the
-    # turn follows whoever sings. Needs the previous song's history row above.
-    # Asking for the song that's already loaded starts nothing new.
+    # Starting a song is the only thing that moves the turn on its own (see
+    # turn_service.record_play). Asking for the song that's already loaded
+    # starts nothing new.
     if is_new_song:
         playback_state.started = False
         record_play(db, session, item, playback_state)
@@ -500,6 +531,8 @@ def play_queue_item(
     reindex_upcoming_positions(db, session_code, playback_state.current_queue_item_id)
 
     db.commit()
+    if is_new_song:
+        log_turn(db, session_code, what, up_before, up_next_id(db, session_code))
 
     # Broadcast queue update
     from_thread.run(broadcast_queue_update, manager, session_code)
@@ -518,6 +551,8 @@ def skip_current_song(
 ):
     """Skip the currently playing song and advance to the next in queue."""
     playback_state = get_or_create_playback_state(db, session_code)
+    up_before = up_next_id(db, session_code)
+    what = "song stopped, nothing loaded"
 
     if playback_state.current_queue_item_id is not None:
         current_item = (
@@ -526,7 +561,10 @@ def skip_current_song(
             .first()
         )
         if current_item:
+            what = f"{current_item.singer_name}'s song stopped, nothing loaded"
             give_back_turn(db, session, playback_state)
+            if playback_state.started:
+                record_replaced(db, current_item)
             db.delete(current_item)
 
     playback_state.current_queue_item_id = None
@@ -539,6 +577,7 @@ def skip_current_song(
 
     reindex_upcoming_positions(db, session_code, None)
     db.commit()
+    log_turn(db, session_code, what, up_before, up_next_id(db, session_code))
 
     from_thread.run(broadcast_queue_update, manager, session_code)
 

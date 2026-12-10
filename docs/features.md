@@ -212,10 +212,13 @@ Opened from the full song card (stage device and admins). Three tabs:
 **Features:**
 - **Add to Queue:** with a singer name. On a phone the name is the guest's own. On a shared host
   device it asks who's singing (on the TV, through the confirm screen)
+- **Borrowed phone:** someone browsing on another guest's phone taps "Not Sam? Add it under your
+  name" in the song drawer and picks their own name, or types it. The phone stays signed in as
+  its guest
 - **Sing it now:** add to the queue and start it straight away (stage device only)
 - **Previews:** hover or tap to hear the original mix
 - **Performer Song Card:** tap-to-open drawer for guests showing lyrics preview, audio preview,
-  and Add to Queue
+  Add to Queue, and the borrowed-phone button
 - **Processing Awareness:** a song still processing can be queued but not played
 
 **Status:** ✅ Working
@@ -285,9 +288,9 @@ Playing, removing, bumping and reordering are for the session owner only.
 **Features:**
 - Everyone on the session's roster has a seat. The server always names whose turn it is, even
   when that person hasn't picked a song
-- The turn follows whoever sings: after an out-of-turn song, the person in the next seat is up.
-  Someone's first song of the night, sung out of turn, seats them just ahead of whoever was up,
-  who stays up. A bumped song for someone else is an extra song and moves nobody
+- A song sung out of turn (started from the queue, or a walk-up's first) seats its singer just
+  ahead of whoever was up, who stays up: everyone waits that one song and nobody is passed over.
+  A bumped song for someone else is an extra song and moves nobody
 - A song that never plays (its audio won't load, or it's skipped before anyone presses play)
   costs nobody their turn: the same singer is up again, with their next song
 - From the [Handoff Screen](#handoff-screen): Skip my turn, Add performer (they sing now and keep
