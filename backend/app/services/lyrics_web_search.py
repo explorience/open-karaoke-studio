@@ -130,6 +130,24 @@ _BLOCK_TAGS = _SPACED_TAGS | {
 }
 
 
+# "Am", "F#m7", "Csus4", "C/G".
+_CHORD = (
+    r"[A-G][#b♯♭]?(?:maj|min|dim|aug|m|M)?\d{0,2}"
+    r"(?:(?:sus|add|maj|[#b♯♭])\d{0,2})*(?:/[A-G][#b♯♭]?)?"
+)
+_CHORD_RE = re.compile(_CHORD)
+_INLINE_CHORD_RE = re.compile(rf"\[{_CHORD}\]")  # "[Am]Men walking [C]home"
+_BETWEEN_CHORDS_RE = re.compile(r"(?:[\s|()\-–—,]|\b(?:x\d+|\d+x)\b)+")  # or "x2"
+MIN_CHORD_LINES = 3
+MIN_CHORD_LINE_SHARE = 0.25
+# A heading with no brackets around it. "[Chorus]" is lyrics_retiming's.
+_BARE_HEADING_RE = re.compile(
+    r"\(?(?:verse|(?:pre-?)?chorus|bridge|intro|outro|interlude|instrumental)"
+    r"(?:\s*\d+)?\)?\s*:?",
+    re.IGNORECASE,
+)
+
+
 @dataclass
 class Page:
     site: str
@@ -405,6 +423,34 @@ class _Line:
     tokens: list[str] = field(default_factory=list)
 
 
+def _chords(text: str) -> list[str]:
+    """The line's chords, when it has nothing else on it."""
+    parts = [part for part in _BETWEEN_CHORDS_RE.split(text) if part]
+    return parts if all(_CHORD_RE.fullmatch(part) for part in parts) else []
+
+
+def _without_chords(lines: Sequence[_Line]) -> list[_Line]:
+    """The lines without a chord sheet's chords.
+
+    "A B C" can be sung, so lines of chords go only when at least three have a
+    chord that can't be a letter ("Am", "G7"), or when they're a good share of
+    the lines they're among.
+    """
+    chords = {id(line): found for line in lines if (found := _chords(line.text))}
+    clear = sum(any(len(c) > 1 for c in found) for found in chords.values())
+    sizes = Counter(line.element for line in lines if line.text)
+    among = Counter(line.element for line in lines if id(line) in chords)
+
+    def is_sheet(element: Any) -> bool:
+        return clear >= MIN_CHORD_LINES or among[element] >= max(
+            MIN_CHORD_LINES, MIN_CHORD_LINE_SHARE * sizes[element]
+        )
+
+    return [
+        line for line in lines if id(line) not in chords or not is_sheet(line.element)
+    ]
+
+
 def _page_lines(soup: BeautifulSoup, keep_newlines: bool) -> list[_Line]:
     """The page's text as lines.
 
@@ -456,7 +502,11 @@ def _page_lines(soup: BeautifulSoup, keep_newlines: bool) -> list[_Line]:
             (child, element, inside, False) for child in reversed(node.contents)
         )
     for line in lines:
-        line.text = line.text.strip()
+        line.text = _INLINE_CHORD_RE.sub("", line.text).strip()
+        if _BARE_HEADING_RE.fullmatch(line.text):
+            line.text = ""
+    lines = _without_chords(lines)
+    for line in lines:
         line.tokens = word_tokens(line.text)
 
     # Some sites split a song over several elements of one style, with ads

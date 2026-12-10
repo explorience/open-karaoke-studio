@@ -1061,8 +1061,9 @@ def _fill_web_pages(
 ) -> list["FoundOption"]:
     """The pages that cover the song, with the repeats they leave out filled in.
 
-    A page that covers the song as it is stays as it is, unless filling it in
-    adds more lines than it loses. Filling is English only.
+    A filled-in page has to cover the song with its own lines, not guesses. One
+    that covers it as it is stays as it is, unless filling it in also adds more
+    lines than it loses. Filling is English only.
     """
     from app.services.lyrics_alignment import hear_letters
     from app.services.lyrics_fill import fill_lyrics
@@ -1081,10 +1082,10 @@ def _fill_web_pages(
         pages: list[FoundOption] = []
         for page, covers in zip(found, whole):
             filled = fill_lyrics(page.content, asr_words, letters, singing)
-            use = filled is not None and (
-                filled.count("repeat") > len(filled.lost)
-                if covers
-                else filled.covered_share >= MIN_COVERED_SHARE
+            use = (
+                filled is not None
+                and filled.covered_share >= MIN_COVERED_SHARE
+                and (not covers or filled.count("repeat") > len(filled.lost))
             )
             log_lyrics_event(
                 song_id,

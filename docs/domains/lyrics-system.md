@@ -434,6 +434,8 @@ The rules behind those boxes:
   when `BRAVE_SEARCH_API_KEY` is set. One Brave search, then up to 8 of the pages are fetched.
   - The transcript finds the lyrics in a page: the run of lines that best matches it, grown to the
     rest of the page element those lines are in. No site has its own parser.
+  - Chords on a chord sheet and bare headings ("Verse 2") are left out. "A B C" can be sung, so
+    lines of chords go only when the page clearly is a chord sheet.
   - At least 50% of the text's words must be heard in the singing, and at least 60% of the sung
     words must be in the text, both in order. The first rejects other songs, the second snippets.
     A page with 30–60% of the sung words may only be leaving out repeats, so it's filled in first
@@ -538,8 +540,9 @@ flowchart TB
 ```
 
 - **Any line can come back, or never be sung.** The page's order is only a preference.
-- **A page that covers the song as it is** is filled in only when that adds more repeats than it
-  loses lines. Otherwise it's timed like other plain lyrics.
+- **A page that covers the song as it is** is filled in only when its lines still account for 60%
+  of the sung words and that adds more repeats than it loses lines. Otherwise it's timed like
+  other plain lyrics.
 - **Guesses are in italics on the TV**, with a line under the lyrics saying so. The option remembers
   which lines they are (`signals.filled`), and their words carry `guess: true` in
   `word_synced_lyrics`.

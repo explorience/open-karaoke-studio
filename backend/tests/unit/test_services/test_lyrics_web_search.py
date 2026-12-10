@@ -124,6 +124,34 @@ def test_a_misheard_first_verse_is_kept():
     assert found and _lines(found) == [line for line in lyrics if line]
 
 
+@pytest.mark.parametrize("chords", ["Am  Am/G  F#m7", "| C  F | G |", "Am 7x"])
+def test_a_chord_sheet_without_its_chords_and_headings(chords):
+    def sheet(lines):
+        return "\n".join(f"{chords}\n{line}" for line in lines)
+
+    body = "\n\n".join(
+        [sheet(VERSE_1), "Chorus", sheet(CHORUS), "Verse 2:", sheet(VERSE_2 + CHORUS)]
+    )
+    found = web.extract_lyrics(_page(f"<pre>{body}</pre>"), HEARD)
+    assert found and found.fits
+    assert _lines(found) == LYRICS
+    assert "\n\n".join(["\n".join(VERSE_1), "\n".join(CHORUS)]) in found.text
+
+
+def test_chords_inside_the_lines_are_left_out():
+    body = "<br>".join(f"[Am]{line}[C/G]" for line in LYRICS)
+    found = web.extract_lyrics(_page(f"<div>{body}</div>"), HEARD)
+    assert found and _lines(found) == LYRICS
+
+
+def test_sung_letters_are_not_chords():
+    lyrics = [*VERSE_1, "A B C", *CHORUS, "A B C", *VERSE_2, "A B C", *CHORUS]
+    found = web.extract_lyrics(
+        _page(f"<div>{'<br>'.join(lyrics)}</div>"), _asr(" ".join(lyrics))
+    )
+    assert found and _lines(found) == lyrics
+
+
 def test_line_breaks_shown_with_css():
     text = "\n".join(LYRICS)
     page = _page(f"<div style='white-space: pre-line'>{text}</div>")

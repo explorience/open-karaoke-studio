@@ -259,6 +259,12 @@ def test_a_whole_page_is_filled_in_only_when_it_gains_lines(song, lost, kind):
     assert _options()["web"].kind == kind
 
 
+def test_a_whole_page_is_not_swapped_for_mostly_guesses(song):
+    song()
+    _run(web=[WEB], filled=_filled(covered=0.45))
+    assert _options()["web"].kind == "plain"
+
+
 def test_a_page_with_gaps_in_another_language_is_not_used(song, fetch_song):
     song(language="fr")
     _run(web=[WEB], covers=False, filled=_filled())
