@@ -200,7 +200,7 @@ Response includes song metadata for current item.
 
 ### `POST /api/karaoke-queue/skip`
 
-Skip the currently loaded song: removes it from the queue and clears `current` (nothing auto-plays next). **Requires host authentication.**
+Skip the currently loaded song: removes it from the queue and clears `current` (nothing auto-plays next). A song that had started is logged to the performance history. **Requires host authentication.**
 
 Response:
 
