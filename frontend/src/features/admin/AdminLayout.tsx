@@ -29,7 +29,7 @@ import { AccountMenu } from "@/features/session";
 import { useLyricsFeedback } from "@/hooks/api/useLyricsFeedback";
 import { useLyricsReports } from "@/hooks/api/useLyricsReports";
 import { useLostLineFixes } from "@/hooks/api/useLyricsLineFixes";
-import { useBatchJobs } from "./hooks/useBatchJobs";
+import { useRecentRuns } from "./hooks/useBatchJobs";
 import {
   countAuditIssues,
   useDuplicatesScan,
@@ -108,8 +108,8 @@ function useYouTubeAccountCount() {
 
 /** Runs queued or going; nothing while the jobs are idle. */
 function useActiveJobCount() {
-  const jobs = useBatchJobs().data?.jobs;
-  const active = jobs?.filter((job) => job.activeRun).length;
+  const runs = useRecentRuns().data?.runs;
+  const active = runs?.filter((run) => !run.finishedAt).length;
   return active ? active : undefined;
 }
 
