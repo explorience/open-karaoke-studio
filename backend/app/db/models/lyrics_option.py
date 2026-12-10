@@ -41,7 +41,8 @@ class LyricsOption(Base):
     # picked from search).
     source: Mapped[str] = mapped_column(String, nullable=False)
     # Who the source got it from ("LyricFind", "Musixmatch") or its id there
-    # (an LRCLIB record id), or the web page's site.
+    # (an LRCLIB record id), the web page's site, or the model that wrote a
+    # transcript (null: one from before that was kept).
     provider: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     # "synced" (LRC line times) or "plain"
     kind: Mapped[str] = mapped_column(String, nullable=False)

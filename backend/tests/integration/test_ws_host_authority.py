@@ -386,3 +386,139 @@ def test_closing_the_last_host_device_ends_the_session(ws_setup, monkeypatch):
     while _session_is_active(session.session_id) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert _session_is_active(session.session_id) is False
+
+
+# --- remote controls (the admin Live page) ----------------------------------
+
+
+def _connect_remote(client, session_id, token):
+    websocket = client.websocket_connect(f"/ws/session/{session_id}")
+    ws = websocket.__enter__()
+    ws.send_json({"type": "authenticate", "remote": True, "token": token})
+    greeting, _ = _greeting(ws)
+    assert greeting["is_session_owner"] is True
+    return websocket, ws
+
+
+def _wait_until_ended(session_id):
+    deadline = time.monotonic() + GRACE * 20
+    while _session_is_active(session_id) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return not _session_is_active(session_id)
+
+
+def test_remote_needs_the_hosts_own_running_session(ws_setup):
+    client, user_factory, session_factory, _ = ws_setup
+    host, other = user_factory("host"), user_factory("other")
+    session = session_factory(host_user_id=host.id)
+
+    def rejected(token):
+        with client.websocket_connect(f"/ws/session/{session.session_id}") as ws:
+            ws.send_json({"type": "authenticate", "remote": True, "token": token})
+            return ws.receive_json()["type"] == "auth_failed"
+
+    assert rejected(None)
+    assert rejected("garbage")
+    assert rejected(create_access_token(other))
+    with SessionLocal() as db:
+        db.query(models.KaraokeSession).update({"is_active": False})
+        db.commit()
+    assert rejected(create_access_token(host))
+
+
+def test_remote_controls_reach_the_stage_and_each_other(ws_setup):
+    client, user_factory, session_factory, device_factory = ws_setup
+    host = user_factory("host")
+    session = session_factory(host_user_id=host.id)
+    token = create_access_token(host)
+    stage_cm, stage = _connect_owner(
+        client, session.session_id, device_factory(session.session_id), token
+    )
+    a_cm, remote_a = _connect_remote(client, session.session_id, token)
+    b_cm, remote_b = _connect_remote(client, session.session_id, token)
+    try:
+        for message in (
+            {"type": "playback_play"},
+            {"type": "playback_pause"},
+            {"type": "playback_restart"},
+        ):
+            remote_a.send_json(message)
+            assert stage.receive_json()["type"] == message["type"]
+            assert remote_b.receive_json()["type"] == message["type"]
+        remote_a.send_json(
+            {
+                "type": "update_performance_control",
+                "control": "vocal_volume",
+                "value": 0.4,
+            }
+        )
+        assert stage.receive_json()["value"] == 0.4
+        assert remote_b.receive_json()["value"] == 0.4
+        with SessionLocal() as db:
+            assert db.query(models.SessionDevice).count() == 1
+    finally:
+        for cm in (b_cm, a_cm, stage_cm):
+            cm.__exit__(None, None, None)
+
+
+def test_restart_is_host_only(ws_setup):
+    client, _, session_factory, device_factory = ws_setup
+    session = session_factory(host_user_id=None)
+    with client.websocket_connect(f"/ws/session/{session.session_id}") as ws:
+        ws.send_json(
+            {
+                "type": "authenticate",
+                "device_id": device_factory(session.session_id),
+            }
+        )
+        _greeting(ws)
+        ws.send_json({"type": "playback_restart"})
+        assert ws.receive_json()["type"] == "permission_denied"
+
+
+def test_closing_a_remote_never_ends_a_session_the_stage_has_not_left(
+    ws_setup, monkeypatch
+):
+    """With the stage open, and before it's back after a server restart."""
+    import app.ws.session_specific as session_specific
+
+    monkeypatch.setattr(session_specific, "HOST_DISCONNECT_GRACE_SECONDS", GRACE)
+    client, user_factory, session_factory, device_factory = ws_setup
+    host = user_factory("host")
+    session = session_factory(host_user_id=host.id)
+    token = create_access_token(host)
+
+    _connect_remote(client, session.session_id, token)[0].__exit__(None, None, None)
+    time.sleep(GRACE * 3)
+    assert _session_is_active(session.session_id) is True
+
+    stage_cm, _stage = _connect_owner(
+        client, session.session_id, device_factory(session.session_id), token
+    )
+    _connect_remote(client, session.session_id, token)[0].__exit__(None, None, None)
+    time.sleep(GRACE * 3)
+    assert _session_is_active(session.session_id) is True
+    stage_cm.__exit__(None, None, None)
+    assert _wait_until_ended(session.session_id)
+
+
+def test_an_open_remote_keeps_the_session_while_the_stage_is_away(
+    ws_setup, monkeypatch
+):
+    import app.ws.session_specific as session_specific
+
+    monkeypatch.setattr(session_specific, "HOST_DISCONNECT_GRACE_SECONDS", GRACE)
+    client, user_factory, session_factory, device_factory = ws_setup
+    host = user_factory("host")
+    session = session_factory(host_user_id=host.id)
+    token = create_access_token(host)
+
+    stage_cm, _stage = _connect_owner(
+        client, session.session_id, device_factory(session.session_id), token
+    )
+    remote_cm, _remote = _connect_remote(client, session.session_id, token)
+    stage_cm.__exit__(None, None, None)
+    time.sleep(GRACE * 3)
+    assert _session_is_active(session.session_id) is True
+    remote_cm.__exit__(None, None, None)
+    assert _wait_until_ended(session.session_id)

@@ -27,6 +27,12 @@ export interface QueueSong {
   coverArt?: string | null;
   syncedLyrics?: string | null;
   plainLyrics?: string | null;
+  /** "processed" once it can be sung, "error" when processing failed. */
+  status?: string | null;
+  /** The lyrics are an AI transcript. */
+  lyricsFromTranscript?: boolean;
+  /** A person picked, pasted or edited the lyrics. */
+  lyricsHandPicked?: boolean;
 }
 
 export interface KaraokeQueueItemWithSong extends KaraokeQueueItem {

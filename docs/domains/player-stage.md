@@ -594,6 +594,9 @@ Things worth knowing about this path:
   calls the same `handlePlayAs`, under the singer the rotation says is up.
 - **The transport's ⏭ and the queue rail's ▶** call the same `onPlayFromQueue`.
 
+- **A song skipped with nothing after it** (the Live page's Skip) leaves the queue without a new
+  `current`. `useKaraokePlayer` fades it out and unloads it.
+
 ## Syncing with other screens
 
 The TV is the session owner's device, so the server accepts its player messages. What it sends:
@@ -603,7 +606,7 @@ The TV is the session owner's device, so the server accepts its player messages.
 | A song is set | `song_loaded {songId, duration}` | Updates and persists the session's playback state, relays to the room |
 | Stems decoded | `song_ready {songId, duration}` | Same, with `is_ready` |
 | Stems failed to load or decode | `song_failed {songId}` | Clears `is_ready` and gives the song's turn back (see [Sessions § A song that never plays](sessions-realtime.md#a-song-that-never-plays)) |
-| Play / pause pressed | `playback_play` / `playback_pause` | Same |
+| Play / pause pressed, or the song runs out | `playback_play` / `playback_pause` | Same |
 | Every 300 ms while playing, and on pause/seek | `update_player_state {isPlaying, currentTime, duration}` | Persists, relays `performance_state`, and logs the song as sung the first time it passes 90% |
 | A fader or lyrics size/offset changes, a song loads, or the TV reconnects as owner | `update_performance_control {control, value}` | Updates the in-memory dict, relays `control_updated`. Not persisted. |
 
@@ -612,8 +615,10 @@ In short: the player messages are session-owner only, and `update_performance_co
 any connection but limited to the mix/display controls.
 
 **What the TV listens to.** `useKaraokePlayerStore.connect()` registers handlers for
-`performance_state`, `control_updated`, `playback_play` and `playback_pause`, and applies them
-through `updateFromWebSocket`. Two guards stop the TV fighting its own echoes:
+`performance_state`, `control_updated`, `playback_play`, `playback_pause` and `playback_restart`, and
+applies them through `updateFromWebSocket`. The last three come from the admin
+[Live page](sessions-realtime.md#the-live-page). A device with no song loaded shows a remote
+play or pause but plays nothing and reports nothing. Two guards stop the TV fighting its own echoes:
 
 - **For 1 s after a local change**, the local value wins: any incoming value for that control is
   ignored, not only the echo. The TV re-broadcasts its state every few hundred ms, and a broadcast

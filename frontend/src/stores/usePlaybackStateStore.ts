@@ -54,6 +54,8 @@ export interface PlaybackStateState {
    */
   fadeOut: (ms: number) => Promise<boolean>;
   resetSongEnded: () => void;
+  /** Forget the loaded song. Call after `cleanup`, which stops its audio. */
+  clearSong: () => void;
   cleanup: () => void;
   getWaveformData: () => number[] | null;
   getFrequencyData: () => number[] | null;
@@ -400,6 +402,20 @@ export const usePlaybackStateStore = create<PlaybackStateState>((set, get) => {
         isPlaying: false,
       });
     },
+
+    clearSong: () =>
+      set({
+        songId: null,
+        instrumentalUrl: "",
+        vocalUrl: "",
+        backingVocalUrl: "",
+        isReady: false,
+        error: null,
+        duration: 0,
+        currentTime: 0,
+        isPlaying: false,
+        songEnded: false,
+      }),
 
     load: async () => {
       set({ isLoading: true });

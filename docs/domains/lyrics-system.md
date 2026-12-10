@@ -208,6 +208,7 @@ honest version:
 | `POST /api/lyrics/songs/{id}/line-fixes` and `DELETE /api/lyrics/line-fixes/{id}` | up to a few lines in a row of S, and their twins in P | only those lines' words (kept words keep their times, new ones take the replaced words' time) | ❌ | ❌, `align_lyrics_words` times just the new words | kept: one fixed line doesn't mean the rest were checked |
 | `prefetch_song_lyrics` / start of `align_song_lyrics` | P or S, **only if empty** | when it writes S | ❌ | — | cleared when it writes |
 | `align_song_lyrics` success paths | S (always the aligned text) + W; P on re-time/ASR | — | ❌ | — | ASR fallback sets it. Alignment, offset correction and re-time clear it, unless the candidate is the stored text (`db:*`) being timed again |
+| `redo_song_lyrics` ([Redo AI lyrics](#redo-ai-lyrics)), waiting song only | S + W, and P when it was the old transcript | — (replaces it) | ❌ | ❌ | kept |
 | Long-line split job | S + W (+ P) | — | ❌ | — | kept |
 
 The "clear W whenever P or S changes" rule is written out by hand in each of these handlers. There
@@ -478,7 +479,7 @@ The rules behind those boxes:
   supplies timing. The stored words are always the candidate's, and a candidate needs ≥ 50% of
   its words matched to be used.
 - **ASR text replaces lyrics only when there were no usable candidates at all**, meaning no
-  lyrics anywhere (the web included) or only rejected ones. Existing lyrics are never overwritten by a transcript.
+  lyrics anywhere (the web included) or only rejected ones. A transcript only ever replaces another transcript ([Redo AI lyrics](#redo-ai-lyrics)).
   Storing one sets `lyrics_from_transcript`, so guests see **Lyrics by AI** on the song's cards
   and a line under the lyrics while they sing. The flag is a column of its own because the
   `asr:*` `lyrics_source` doesn't last: re-timing a transcript stores it as `db:synced`, and
@@ -727,7 +728,7 @@ is the task.
 - **Every job keeps fixes.** `align_song_lyrics` and `prefetch_song_lyrics` apply them to every
   candidate (see [Candidates](#candidates)), so a re-time, an offset correction or a new fetch
   stores the fixed text. The ASR fallback, which stores a transcript only when no lyrics exist,
-  doesn't: its words are timed to the transcript text.
+  doesn't: its words are timed to the transcript text. [Redo AI lyrics](#redo-ai-lyrics) carries them over by time.
 - **Lost fixes.** A fix with no candidate block changes nothing and is listed (`shown: false`) in
   the song dialog's **Fixed lines** tab and on the admin **Lost line fixes** page
   ([AdminLostLineFixesPage.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/admin/AdminLostLineFixesPage.tsx)).
@@ -940,6 +941,35 @@ flowchart LR
   `lyrics_heard_version` and `lyrics_heard_lrc_md5`. `missing` checks songs never checked or whose
   lyrics changed since; `all` checks every song. Neither transcribes the same vocals file twice. After a
   version change, a song whose copies still don't pass isn't searched for again.
+
+### Redo AI lyrics
+
+Transcribes a song with AI lyrics again
+([lyrics_redo_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lyrics_redo_tasks.py)). The admin Live page has a
+button per song and **Redo all**.
+
+```mermaid
+flowchart TB
+    One["One song<br/><i>lyrics queue, ahead of background work</i>"] --> T
+    All["Redo all: batch_redo_ai_lyrics<br/><i>one song at a time on lyrics_backfill</i>"] --> Wait{"new song processing, or<br/>a singer waiting for lyrics?"}
+    Wait -->|yes| Wait
+    Wait -->|no| T["transcribe the vocals"]
+    T -->|failed| Keep["old lyrics stay"]
+    T --> Fix["put people's line fixes<br/>on the new lines"]
+    Fix --> Check{"checked while saving:<br/>loaded on a stage, hand-picked,<br/>or no longer AI lyrics?"}
+    Check -->|yes| Copy["saved as another copy"]
+    Check -->|no| Replace["goes on the song<br/><i>still AI lyrics, old ones stay a copy</i>"]
+```
+
+- **On a stage** means loaded in a running session, playing or paused, however long.
+- **A line fix** goes on lines that read the same within 3 s of where it was. If the new
+  transcript has none, it replaces whatever was heard at that time.
+- **Words reported as wrong** aren't stored again.
+- **Older transcripts are only for switching back to** ("Written by AI (older)"): while a
+  transcript is on screen, aligning the song doesn't try the others.
+- **Redo all** (kind `redo_ai_lyrics`): `missing` takes songs whose transcript on screen isn't from
+  the current GPU model, without hand-picked ones; `all` takes every song with AI lyrics that
+  isn't hand-picked.
 
 ### Long lyric lines job
 

@@ -176,7 +176,7 @@ Three workers, started by [celery_workers.sh](https://github.com/spencerfrost/op
 | Worker | Concurrency | Queues | Tasks |
 |---|---|---|---|
 | `audio` | 1 | `audio`, then `audio_backfill` | `process_youtube_job`, `process_audio_job` on `audio`; a library run's `upgrade_song_audio_source` on `audio_backfill` |
-| `lyrics` | 1 | `lyrics`, then `lyrics_backfill` | `align_song_lyrics`: a new song's or a person's on `lyrics`, a library run's on `lyrics_backfill` |
+| `lyrics` | 1 | `lyrics`, then `lyrics_backfill` | `align_song_lyrics`: a new song's or a person's on `lyrics`, a library run's on `lyrics_backfill`. `redo_song_lyrics` the same way |
 | `enrichment` | 3 | `enrichment` | artwork, loudness, singing map, vocal range, album-art video, fingerprint, artist credits, `update_song_step`, all `batch_*`, and — by falling through to the default queue — `prefetch_song_lyrics` |
 
 The split follows one rule: what a song needs before it can be sung (separation, then lyrics)

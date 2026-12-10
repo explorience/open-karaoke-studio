@@ -68,6 +68,8 @@ interface SessionWebSocketEvents {
   control_updated: (data: { control: string; value: ControlValue }) => void;
   playback_play: () => void;
   playback_pause: () => void;
+  /** The host's Live page asked the stage to start the song over. */
+  playback_restart: () => void;
   song_loaded: (data: { state: PerformanceState }) => void;
   song_ready: (data: { state: PerformanceState }) => void;
 
@@ -149,6 +151,8 @@ class SessionWebSocketService {
   // The session-member credential (the REST X-Device-ID), sent in the opening
   // `authenticate` message.
   private memberDeviceId: string | null = null;
+  // Connected as the host's remote control: no device, only the account's token.
+  private isRemote = false;
   // This socket's ephemeral id, assigned by the server's session_connected greeting.
   private deviceId: string | null = null;
   // The last presence this page reported. Kept across reconnects and resent on
@@ -200,7 +204,9 @@ class SessionWebSocketService {
       const token = useAuthStore.getState().token;
       this.send({
         type: "authenticate",
-        device_id: this.memberDeviceId,
+        ...(this.isRemote
+          ? { remote: true }
+          : { device_id: this.memberDeviceId }),
         ...(token ? { token } : {}),
       });
 
@@ -384,6 +390,18 @@ class SessionWebSocketService {
   }
 
   /**
+   * Connect to the signed-in host's running session as a remote control (the
+   * admin Live page). It has the host's rights but isn't one of the session's
+   * devices, so opening or closing it leaves the stage alone.
+   */
+  connectAsRemote(sessionId: string) {
+    this.disconnect();
+    this.currentSessionId = sessionId;
+    this.isRemote = true;
+    this.initializeConnection(socketUrl(sessionId));
+  }
+
+  /**
    * Check if WebSocket is connected
    */
   isConnectionActive(): boolean {
@@ -445,6 +463,11 @@ class SessionWebSocketService {
    */
   pause() {
     this.send({ type: "playback_pause" });
+  }
+
+  /** Ask the stage to start the song over. */
+  restart() {
+    this.send({ type: "playback_restart" });
   }
 
   /**
@@ -540,6 +563,7 @@ class SessionWebSocketService {
     useConnectionStore.getState().setSessionSocketDown(false);
     this.currentSessionId = null;
     this.memberDeviceId = null;
+    this.isRemote = false;
     this.deviceId = null; // cleared until next session_connected
   }
 

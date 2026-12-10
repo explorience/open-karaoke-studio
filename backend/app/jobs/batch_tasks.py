@@ -651,41 +651,87 @@ def batch_rebuild_artist_credits(
     return summary
 
 
-# How often a low-quality audio run checks on the song the audio worker is on.
-AUDIO_SOURCE_POLL_SECONDS = 5.0
+# How often a run checks on the song it sent to another worker.
+OTHER_WORKER_POLL_SECONDS = 5.0
 
 
-def _upgrade_on_audio_worker(song_id: str) -> str:
-    """Send one song to the audio worker's backfill queue and wait for it.
+def _run_on_other_worker(
+    task_name: str, song_id: str, queue: str, kwargs: Optional[dict] = None
+) -> str:
+    """Send one song to another worker's backfill queue and wait for it.
 
     Returns the task's outcome, or "error" when it raised. Waits as long as
-    the song takes, including behind songs people are adding; between checks
-    it stops if the worker is shutting down (the song itself carries on).
+    the song takes, including behind songs people are waiting for; between
+    checks it stops if the worker is shutting down (the song itself carries on).
     """
     import time
 
     from celery.result import AsyncResult
 
     from ._batch_runs import worker_stopping
-    from .audio_source_tasks import AUDIO_BACKFILL_QUEUE
 
-    sent = celery.send_task(
-        "upgrade_song_audio_source", args=[song_id], queue=AUDIO_BACKFILL_QUEUE
-    )
+    sent = celery.send_task(task_name, args=[song_id], kwargs=kwargs or {}, queue=queue)
     result = AsyncResult(sent.id, app=celery)
     while not result.ready():
         if worker_stopping():
             raise WorkerStopping()
-        time.sleep(AUDIO_SOURCE_POLL_SECONDS)
+        time.sleep(OTHER_WORKER_POLL_SECONDS)
     try:
         if result.successful():
             return str(result.result)
-        logger.warning(
-            "batch_upgrade_audio_source: song %s failed: %r", song_id, result.result
-        )
+        logger.warning("%s: song %s failed: %r", task_name, song_id, result.result)
         return "error"
     finally:
         result.forget()
+
+
+def _upgrade_on_audio_worker(song_id: str) -> str:
+    from .audio_source_tasks import AUDIO_BACKFILL_QUEUE
+
+    return _run_on_other_worker(
+        "upgrade_song_audio_source", song_id, AUDIO_BACKFILL_QUEUE
+    )
+
+
+# How often "Redo all" looks whether the songs people wait for are done.
+REDO_WAIT_SECONDS = 5.0
+
+
+@celery.task(name="batch_redo_ai_lyrics")
+def batch_redo_ai_lyrics(mode: str = "missing", run_id: Optional[int] = None) -> dict:
+    """Batch task: transcribe songs with AI lyrics again.
+
+    Songs go to the lyrics worker one at a time, on its backfill queue, and
+    each waits until no one is adding a song or waiting for lyrics. See
+    lyrics_redo_tasks for what happens to a song.
+    """
+    from .lyrics_dispatch import LYRICS_BACKFILL_QUEUE
+    from .lyrics_redo_tasks import FAILED_OUTCOMES, nobody_is_waiting
+
+    counts: dict[str, int] = {}
+    with tracked_run(run_id) as run:
+        song_ids = run.begin(lambda: _select("redo_ai_lyrics", mode))
+        logger.info("batch_redo_ai_lyrics: %d songs (mode=%s)", len(song_ids), mode)
+        for song_id in run.each_when(song_ids, nobody_is_waiting, REDO_WAIT_SECONDS):
+            try:
+                outcome = _run_on_other_worker(
+                    "redo_song_lyrics",
+                    song_id,
+                    LYRICS_BACKFILL_QUEUE,
+                    {"background": True},
+                )
+            except WorkerStopping:
+                raise
+            except Exception:
+                logger.error(
+                    "batch_redo_ai_lyrics: song %s failed", song_id, exc_info=True
+                )
+                outcome = "error"
+            counts[outcome] = counts.get(outcome, 0) + 1
+            run.song_done(ok=outcome not in FAILED_OUTCOMES)
+
+    logger.info("batch_redo_ai_lyrics: done (mode=%s) — %s", mode, counts)
+    return {"mode": mode, "processed": sum(counts.values()), **counts}
 
 
 @celery.task(name="batch_upgrade_audio_source")

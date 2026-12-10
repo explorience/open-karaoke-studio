@@ -22,6 +22,7 @@ from app.services import turn_service
 from app.services.auth_service import verify_token
 from app.services.performance_history_service import record_finished_if_due
 from app.services.session_service import deactivate_session, find_session_member
+from app.utils.clock import utc_now
 
 from .connection_manager import SessionConnectionManager
 from .presence import (
@@ -64,6 +65,14 @@ session_termination_tasks: Dict[str, asyncio.Task] = {}
 # only ends when the last of them goes away.
 session_owner_connections: Dict[str, Set[str]] = {}
 
+# Open remote controls per session: the host's admin Live page. They have the owner's
+# rights but aren't the stage. One that is open keeps the session going while the stage
+# is away; closing it only starts the grace period if the stage has left
+# (`sessions_without_stage`). After a server restart that isn't known until the stage
+# is back, so closing the page before then ends nothing.
+session_remote_connections: Dict[str, Set[str]] = {}
+sessions_without_stage: Set[str] = set()
+
 
 def _register_owner_connection(session_id: str, ws_connection_id: str) -> None:
     session_owner_connections.setdefault(session_id, set()).add(ws_connection_id)
@@ -79,6 +88,24 @@ def _release_owner_connection(session_id: str, ws_connection_id: str) -> bool:
         return False
     del session_owner_connections[session_id]
     return True
+
+
+def _release_remote_connection(session_id: str, ws_connection_id: str) -> None:
+    remotes = session_remote_connections.get(session_id)
+    if remotes is None:
+        return
+    remotes.discard(ws_connection_id)
+    if not remotes:
+        del session_remote_connections[session_id]
+
+
+def _nobody_runs_the_session(session_id: str) -> bool:
+    """The stage left, and no host device or remote control is still open."""
+    return (
+        session_id in sessions_without_stage
+        and session_id not in session_owner_connections
+        and session_id not in session_remote_connections
+    )
 
 
 def get_session_cleanup_lock(session_id: str) -> asyncio.Lock:
@@ -278,6 +305,8 @@ def cleanup_session_performance_state(session_id: str):
         del session_performance_states[session_id]
         logger.debug("🧹 Cleaned up performance state for session %s", session_id)
 
+    sessions_without_stage.discard(session_id)
+
     # Also clean up the lock
     if session_id in session_cleanup_locks:
         del session_cleanup_locks[session_id]
@@ -288,14 +317,45 @@ class AuthenticatedConnection(NamedTuple):
     """Who a socket proved itself to be in its opening `authenticate` message."""
 
     # The session member id minted at join - the same one REST sends as X-Device-ID.
-    device_id: str
+    # None for a remote control, which isn't one of the session's devices.
+    device_id: Optional[str]
     is_session_owner: bool
+    is_remote: bool = False
 
 
 def _is_member(session_id: str, device_id: str) -> bool:
     """Whether the device is a live member of the session. Blocking."""
     with get_db_session() as db:
         return find_session_member(db, session_id, device_id) is not None
+
+
+def _is_live(session_id: str) -> bool:
+    """Whether the session is running. Blocking."""
+    with get_db_session() as db:
+        return (
+            db.query(KaraokeSession.session_id)
+            .filter(
+                KaraokeSession.session_id == session_id,
+                KaraokeSession.is_active.is_(True),
+                KaraokeSession.expires_at > utc_now(),
+            )
+            .first()
+            is not None
+        )
+
+
+async def _authenticate_remote(
+    token: object, session_id: str
+) -> Optional[AuthenticatedConnection]:
+    """A remote control gets in on the host's JWT alone, for their own running session."""
+    if not isinstance(token, str) or not token:
+        return None
+    is_session_owner, _error = await asyncio.to_thread(
+        resolve_host_claim, token, session_id
+    )
+    if not is_session_owner or not await asyncio.to_thread(_is_live, session_id):
+        return None
+    return AuthenticatedConnection(None, True, is_remote=True)
 
 
 async def _authenticate_connection(
@@ -306,6 +366,7 @@ async def _authenticate_connection(
 
     The message must carry the `device_id` minted by join-by-code or session creation (the
     same credential REST calls send as X-Device-ID). It may also carry the host's JWT.
+    With `remote: true` it carries only the JWT (see _authenticate_remote).
 
     Returns None when the connection is not a member of this live session - a wrong code
     and a wrong device get the same answer, so the socket can't be used to find live codes.
@@ -323,6 +384,9 @@ async def _authenticate_connection(
 
     if not isinstance(message, dict) or message.get("type") != "authenticate":
         return None
+
+    if message.get("remote") is True:
+        return await _authenticate_remote(message.get("token"), session_id)
 
     device_id = message.get("device_id")
     if not isinstance(device_id, str) or not device_id:
@@ -393,8 +457,11 @@ async def websocket_unified_session_endpoint(
         is_session_owner,
     )
 
-    if is_session_owner:
+    if connection.is_remote:
+        session_remote_connections.setdefault(session_id, set()).add(ws_connection_id)
+    elif is_session_owner:
         _register_owner_connection(session_id, ws_connection_id)
+        sessions_without_stage.discard(session_id)
 
     # Host reconnecting within the grace period - cancel pending termination
     if is_session_owner and session_id in session_termination_tasks:
@@ -437,6 +504,8 @@ async def websocket_unified_session_endpoint(
             # route change. Recorded against the device this socket authenticated
             # as - a socket can only ever speak for itself.
             if message_type == "presence":
+                if member_device_id is None:
+                    continue  # A remote control is nobody's phone.
                 visible = message.get("visible")
                 on_controls = message.get("on_controls", False)
                 if not isinstance(visible, bool) or not isinstance(on_controls, bool):
@@ -635,6 +704,24 @@ async def websocket_unified_session_endpoint(
                 if turn_moved:
                     await broadcast_queue_update(manager, session_id)
 
+            # Start the song over. The stage does it and reports back, so there's
+            # nothing to store here.
+            elif message_type == "playback_restart":
+                if not is_session_owner:
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "permission_denied",
+                                "action": message_type,
+                                "reason": "Host-only action",
+                            }
+                        )
+                    )
+                    continue
+                await manager.broadcast_to_room(
+                    session_room, {"type": "playback_restart"}, exclude=websocket
+                )
+
             # === LYRICS OPTIONS PANEL ===
             # Any member (the singer's phone, the host) can open the panel on
             # the TV, for whoever has the mouse there. Nothing is stored: it's
@@ -687,8 +774,16 @@ async def websocket_unified_session_endpoint(
         # If the host's last open device disconnected, start a grace period before
         # terminating the session. This allows the host to survive a page refresh or
         # brief network interruption without destroying the session for all connected
-        # performers. Closing one of several host devices leaves the session alone.
-        if is_session_owner and _release_owner_connection(session_id, ws_connection_id):
+        # performers. Closing one of several host devices leaves the session alone, and
+        # so does closing a remote control while the stage is there.
+        if connection.is_remote:
+            _release_remote_connection(session_id, ws_connection_id)
+        elif is_session_owner and _release_owner_connection(
+            session_id, ws_connection_id
+        ):
+            sessions_without_stage.add(session_id)
+
+        if is_session_owner and _nobody_runs_the_session(session_id):
 
             async def terminate_session_after_grace():
                 try:
@@ -733,7 +828,9 @@ async def websocket_unified_session_endpoint(
             session_termination_tasks[session_id] = task
 
     finally:
-        if is_session_owner:
+        if connection.is_remote:
+            _release_remote_connection(session_id, ws_connection_id)
+        elif is_session_owner:
             _release_owner_connection(session_id, ws_connection_id)
 
         # However the socket ended - a clean close or an error out of the loop -

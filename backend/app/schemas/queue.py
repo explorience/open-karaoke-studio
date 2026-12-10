@@ -21,6 +21,10 @@ class SongInfo(BaseModel):
     coverArt: Optional[str] = None
     syncedLyrics: Optional[str] = None
     plainLyrics: Optional[str] = None
+    # "processed" once it can be sung; "error" when processing failed.
+    status: Optional[str] = None
+    lyricsFromTranscript: bool = False
+    lyricsHandPicked: bool = False
 
 
 class QueueItemResponse(BaseModel):

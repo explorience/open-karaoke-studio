@@ -145,7 +145,7 @@ stateDiagram-v2
 
     state Active {
         [*] --> OwnerConnected
-        OwnerConnected --> Grace: the last open owner socket closes
+        OwnerConnected --> Grace: the stage has left and the last<br/>owner socket or Live page closes
         Grace --> OwnerConnected: an owner socket authenticates<br/>within 30 s (task cancelled)
     }
 
@@ -243,6 +243,10 @@ branch of the session endpoint:
   `session_owner_connections[session_id]`. Closing one while another is still open does nothing.
 - When the last open owner connection closes, start an `asyncio.Task` that sleeps
   `HOST_DISCONNECT_GRACE_SECONDS = 30`, stored in `session_termination_tasks[session_id]`.
+- The admin [Live page](#the-live-page) counts separately (`session_remote_connections`). An open one
+  keeps the session going while the stage is away. Closing one starts the 30 seconds only if the
+  stage has left (`sessions_without_stage`) and nothing else of the host's is open. After an API
+  restart, closing it before the stage is back ends nothing.
 - If any connection authenticates as the owner before the 30 seconds run out, the task is
   cancelled. The client re-sends `authenticate` on every socket open, and its reconnect backoff
   starts at 1 s, so a page refresh, a Wi-Fi blip or a deploy restarting the API is covered. A
@@ -272,6 +276,40 @@ questions, and they are decided in different places on purpose:
 They really are independent. The host's own phone, signed in and joined by code, is an owner but
 not the stage. The reverse doesn't happen in practice: the stage reaches its session through
 `/my`, which only returns the caller's own, so the stage is always an owner.
+
+### The Live page
+
+`/admin/live` runs the night from a second device
+([features/admin/live/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/admin/live)). It isn't one of the session's
+devices and never becomes the stage:
+
+```mermaid
+flowchart LR
+    Live["Live page<br/><i>any number, no audio</i>"] -->|"GET /my, then<br/>authenticate {remote, token}"| WS["/ws/session/{id}"]
+    Live -->|"play, skip, reorder, bump, remove,<br/>queue a song for someone"| Q["/api/karaoke-queue"]
+    Live -->|"skip a turn, add at the turn,<br/>remove from rotation, undo"| T["/api/sessions/{id}/turn/*<br/>/performers/{pid}/*"]
+    T -->|queue_updated| WS
+    Live -->|"use a copy, redo"| L["/api/lyrics"]
+    Q -->|queue_updated| WS
+    L -->|lyrics_changed| WS
+    WS <-->|"playback, levels, lyrics timing"| Stage["Stage<br/><i>plays the sound</i>"]
+```
+
+- **It has its own socket** (`connectAsRemote` on a second `SessionWebSocketService`), so it doesn't
+  touch `sessionStore`, the player stores or this browser's own session.
+- **The account lets it in, not a device.** The JWT has to belong to the host of that running
+  session. It gets the owner's rights, no device row, no roster seat and no presence.
+- **Restart** is `playback_restart`: the stage starts the song over and reports its new time.
+- **Skip** plays the first waiting song if it can be sung, and otherwise stops the song.
+- **Play next:** once the song has ended, or nothing is on, Play starts the song whose turn it is
+  (`findTurnItem`, the same check the handoff screen uses) instead of starting the old song over.
+- **The rotation** (rotation mode only) shows who sings next (the server's `turn` from the queue
+  payload, which the TV's handoff screen names between songs) and the circle in order, with the
+  handoff screen's actions: skip the turn, add someone at the turn, remove anyone
+  in the circle with a 10 s undo. They send `expected_performer_id`, so a tap that loses a race
+  with the TV is a 409 that changes nothing.
+- **Queue a song for someone** is the phone's add (`POST /api/karaoke-queue`) under a name picked
+  from the circle or typed. A new name joins the circle at the end, like any walk-up.
 
 ### Three identities
 
@@ -315,7 +353,7 @@ account, and any other session's device, gets one 403 whether the session exists
 | Read the recap playlist | `GET /{id}/playlist` | In the session |
 
 On the session WebSocket, `update_player_state`, `playback_play`, `playback_pause`,
-`reset_player_state`, `song_loaded`, `song_ready` and `song_failed` are owner-only and answer `permission_denied`
+`playback_restart`, `reset_player_state`, `song_loaded`, `song_ready` and `song_failed` are owner-only and answer `permission_denied`
 otherwise. Everything else is open to any connection in the room.
 
 ## The two WebSockets
@@ -416,10 +454,12 @@ Client → server ([`websocket_unified_session_endpoint`](https://github.com/spe
 | Message | Gate | Effect |
 |---|---|---|
 | `authenticate {device_id, token?}` | must be first | Admits the connection if `device_id` is an active member of this live session, otherwise `auth_failed {reason: "not_a_member"}` and close 1008. A token sets `is_session_owner`; a bad one gets a non-fatal `auth_failed {reason}`. Answered by `session_connected`. Not handled after the first message. |
+| `authenticate {remote: true, token}` | must be first | The [Live page](#the-live-page): admits the host of this running session with owner rights and no device. Anyone else gets `auth_failed` and close 1008. |
 | `join_performance` | — | Replies `performance_state` with the session's in-memory state. |
 | `update_performance_control {control, value}` | control whitelist | Sets one of the mix/display controls (`PERFORMANCE_CONTROLS`: the three volumes, `lyrics_size`, `lyrics_offset`) and relays `control_updated` to the others. Any other key gets `permission_denied`. |
 | `update_player_state {isPlaying, currentTime, duration}` | owner | Updates and persists, relays `performance_state`. The first report past 90% of the song logs it to `performance_history`. |
 | `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
+| `playback_restart` | owner | Relayed to the others. The stage starts the song over. Nothing is stored. |
 | `join_queue_room` | — | Replies `queue_joined`. The socket is already in the room. This is just a handshake the Stage uses as its cue to ask for the queue. |
 | `request_queue_update` | — | Replies `queue_updated`, the same payload `GET /api/karaoke-queue` returns. Every item carries `performerId`. |
 | `open_lyrics_options {mode}` / `close_lyrics_options` | — | Relays `lyrics_options_opened {mode}` / `lyrics_options_closed` to the others, so a phone can open the lyrics options panel on the TV. `mode` is `words` or `timing`; another gets `permission_denied`. Nothing is stored. |
@@ -795,13 +835,11 @@ rings.
 | `test_sessions.py` | `/my` create/resume/reject/replace, end vs. leave, deactivate-not-delete, purge |
 | `test_karaoke_queue.py`, `test_karaoke_queue_scoping.py` | Queue CRUD and that a member can't reach another session's queue |
 | `integration/test_karaoke_queue_websockets.py` | Broadcasts stay in their session, playback state survives a reconnect, performance controls can't write playback state |
-| `integration/test_ws_host_authority.py` | Unprivileged start, owner vs. non-owner tokens, host-only messages |
+| `integration/test_ws_host_authority.py` | Unprivileged start, owner vs. non-owner tokens, host-only messages, the grace period, the Live page's connection |
 | `unit/test_ws/test_connection_manager.py` | Rooms and broadcast, including the dead registry, and presence per socket |
 | `integration/test_ws_presence.py` | Presence reports, acknowledgements, broadcasts by seat, malformed reports, disconnects |
 | `unit/test_utils/test_owner_tag.py` | The owner tag |
 | [guestWindow.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/lib/guestWindow.test.ts), [sessionStore.guestWindow.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/sessionStore.guestWindow.test.ts) | Opening as a guest window, converting at join time |
-
-Not covered: the grace period.
 
 ## Cross-references
 

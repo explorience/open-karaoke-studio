@@ -234,7 +234,7 @@ POST /api/lyrics/songs/{song_id}/align-db?language=en&source=plain
 Every copy of a song's lyrics a search found, kept so the best can be shown and anyone in the
 session can switch; see [Lyrics System § Lyrics options](/domains/lyrics-system#lyrics-options).
 Host or session member. A switch is saved for the song (it becomes hand-picked) and sends
-`lyrics_changed` to the requester's session.
+`lyrics_changed` to the requester's session (for a host with no device in one, the session they're running).
 
 ### List a Song's Options
 
@@ -300,6 +300,16 @@ POST /api/lyrics/songs/{song_id}/options/next
 Switches to the next timed synced option by confidence, wrapping round (plain and untimed ones
 only when nothing else is left). Answers like Use an Option, or `{ "none": true }` when the song
 has no other option.
+
+### Redo AI Lyrics
+
+```http
+POST /api/lyrics/songs/{song_id}/redo
+```
+
+Admin only. Transcribes a song with AI lyrics again in the background. `202` when queued; `409` when
+the song doesn't have AI lyrics, its vocals are missing, or its lyrics are already being worked on. See
+[Lyrics System § Redo AI lyrics](/domains/lyrics-system#redo-ai-lyrics).
 
 ---
 

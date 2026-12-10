@@ -86,6 +86,12 @@ export const JOB_INFO: Record<JobKind, JobInfo> = {
       "Downloads YouTube songs again whose audio came from a 360p video (about 96 kbps, nothing above 16 kHz) and separates them again, about a minute each on the GPU. Songs people add go first. A song waiting in a queue is left for a later run, and lyrics and their timing are kept. Songs already downloaded as audio only are just marked, without downloading.",
     unit: ["song", "songs"],
   },
+  redo_ai_lyrics: {
+    name: "Redo AI lyrics",
+    description:
+      "Transcribes songs with AI lyrics again with today's model, on the GPU. New songs and singers waiting for lyrics go first. The new lyrics replace the old ones, which stay in the song's lyrics options. Lyrics people picked are left alone, and lines they fixed are kept.",
+    unit: ["song", "songs"],
+  },
   lyrics_alignment: {
     name: "Lyrics alignment",
     description:

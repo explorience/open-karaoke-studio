@@ -39,7 +39,7 @@ flowchart TB
     CapHost --> Stage["/stage <b>Stage</b>"]
     CapHost --> History["/history <b>History</b>"]
     CapPerf --> Controls["/controls <b>PerformanceControlsPage</b>"]
-    CapAdmin --> Admin["/admin/* <b>AdminLayout</b><br/><i>overview · jobs · failed · users ·<br/>acoustid · metadata · duplicates · disk ·<br/>lyrics-reports · compare</i>"]
+    CapAdmin --> Admin["/admin/* <b>AdminLayout</b><br/><i>overview · live · jobs · failed · users ·<br/>acoustid · metadata · duplicates · disk ·<br/>lyrics-reports · compare</i>"]
 
     classDef c1 fill:#fde2c8,stroke:#c2410c,color:#111
     classDef c2 fill:#dbeafe,stroke:#1d4ed8,color:#111
@@ -631,5 +631,6 @@ shows up as generic errors from those calls, not as "Session expired".
   [song-library.md](song-library.md).
 - **`/admin/lyrics-reports`, alignment jobs** — [lyrics-system.md](lyrics-system.md).
 - **Demo pool rules, quotas and setup** — [demo-accounts.md](../demo-accounts.md).
+- **`/admin/live`** — [sessions-realtime.md](sessions-realtime.md#the-live-page).
 - **The admin overview, failed songs and jobs pages** — no domain doc covers these; see
   `features/admin/`.

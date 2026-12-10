@@ -51,7 +51,10 @@ Returns explicit queue state:
       "duration": 210.0,
       "coverArt": null,
       "syncedLyrics": null,
-      "plainLyrics": null
+      "plainLyrics": null,
+      "status": "processed",
+      "lyricsFromTranscript": false,
+      "lyricsHandPicked": false
     }
   },
   "upcoming": [
@@ -70,7 +73,10 @@ Returns explicit queue state:
         "duration": 180.0,
         "coverArt": null,
         "syncedLyrics": null,
-        "plainLyrics": null
+        "plainLyrics": null,
+        "status": "processed",
+        "lyricsFromTranscript": false,
+        "lyricsHandPicked": false
       }
     }
   ],
@@ -90,7 +96,10 @@ Returns explicit queue state:
         "duration": 210.0,
         "coverArt": null,
         "syncedLyrics": null,
-        "plainLyrics": null
+        "plainLyrics": null,
+        "status": "processed",
+        "lyricsFromTranscript": false,
+        "lyricsHandPicked": false
       }
     },
     {
@@ -108,7 +117,10 @@ Returns explicit queue state:
         "duration": 180.0,
         "coverArt": null,
         "syncedLyrics": null,
-        "plainLyrics": null
+        "plainLyrics": null,
+        "status": "processed",
+        "lyricsFromTranscript": false,
+        "lyricsHandPicked": false
       }
     }
   ]

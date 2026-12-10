@@ -105,6 +105,8 @@ interface KaraokePlayerState {
     artist?: string,
     gainDb?: number,
   ) => Promise<void>;
+  /** The stage's song was taken off the queue: fade it out and let go of it. */
+  unloadSong: () => Promise<void>;
   load: () => Promise<void>;
   play: () => void;
   pause: () => void;
@@ -237,6 +239,11 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
     if (state.headphonesReady !== previous.headphonesReady) {
       pushHeadphonesToSession();
     }
+    // The song ran out. Nothing else says so, and the other devices would go
+    // on showing it as playing.
+    if (state.songEnded && !previous.songEnded) {
+      updatePlayerState({ currentTime: state.duration, isPlaying: false });
+    }
     set({
       songId: state.songId,
       instrumentalUrl: state.instrumentalUrl,
@@ -349,14 +356,33 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
       const cleanupPlaybackPlay = sessionWebSocketService.on(
         "playback_play",
         () => {
-          get().play();
+          // Only the device with the song loaded plays it. The others (the
+          // host signed in elsewhere) just show it, and report nothing.
+          if (!usePlaybackStateStore.getState().songId) {
+            set({ isPlaying: true });
+          } else if (usePlaybackStateStore.getState().isReady) {
+            get().play();
+          }
         },
       );
 
       const cleanupPlaybackPause = sessionWebSocketService.on(
         "playback_pause",
         () => {
-          get().pause();
+          if (!usePlaybackStateStore.getState().songId) {
+            set({ isPlaying: false });
+          } else {
+            get().pause();
+          }
+        },
+      );
+
+      const cleanupPlaybackRestart = sessionWebSocketService.on(
+        "playback_restart",
+        () => {
+          if (!usePlaybackStateStore.getState().isReady) return;
+          get().seek(0);
+          if (!usePlaybackStateStore.getState().isPlaying) get().userPlay();
         },
       );
 
@@ -406,6 +432,7 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
         cleanupControlUpdated,
         cleanupPlaybackPlay,
         cleanupPlaybackPause,
+        cleanupPlaybackRestart,
         cleanupSessionConnected,
         cleanupSessionError,
         cleanupSessionEnded,
@@ -478,6 +505,17 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
         clearLocalUpdates(lastLocalUpdate);
         logger.debug("Re-enabled WebSocket performance state updates");
       }, 500);
+    },
+
+    unloadSong: async () => {
+      const id = get().songId;
+      if (!id) return;
+      await usePlaybackStateStore.getState().fadeOut(SONG_CHANGE_FADE_MS);
+      // Another song took over during the fade.
+      if (switchingTo !== null || get().songId !== id) return;
+      get().cleanup();
+      usePlaybackStateStore.getState().clearSong();
+      updatePlayerState({ currentTime: 0, isPlaying: false });
     },
 
     load: async () => {

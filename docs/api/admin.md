@@ -17,6 +17,7 @@ A batch job works through the whole library one song (or artist, or album) at a 
 | `lyrics_alignment` | Queues one `align_song_lyrics` job per song | `missing`, `repair`, `all`, `retime` (every song with lyrics, keeping its lyrics), `retime_old` (the same, only songs whose word timing came from an older version), `options` (songs never searched for lyrics options) |
 | `lrc_offset` | Sweeps each song's LRC for a whole-song offset (±12 s, or further if the singing starts there) on the GPU and stores the result without changing the lyrics; `apply` shifts the songs whose shift passed the gate and gained at least 0.07 (see [Lyrics system](../domains/lyrics-system.md#lrc-offset-sweep-job)) | `missing`, `all`, `apply` |
 | `lyrics_heard` | Transcribes each song on the GPU, checks that its lyrics are on screen when they're sung, and switches to a copy that fits clearly better. Hand-picked lyrics and AI transcripts are left alone (see [Lyrics system](../domains/lyrics-system.md#check-lyrics-against-the-singing-job)) | `missing`, `all` |
+| `redo_ai_lyrics` | Transcribes songs with AI lyrics again on the GPU, waiting while new songs process or a singer waits for lyrics. Hand-picked lyrics are left out (see [Lyrics system](../domains/lyrics-system.md#redo-ai-lyrics)) | `missing` (not from the current model), `all` |
 | `long_lyric_lines` | Cuts stored lyric lines too long to be one line (over 12 words in a transcript, over 20 in any other LRC) from their word timing; no audio or GPU (see [Lyrics system](../domains/lyrics-system.md#long-lyric-lines-job)) | `missing` |
 | `audio_source` | Downloads YouTube songs again whose audio came from a combined 360p video file, and separates them again; songs whose saved yt-dlp info shows an audio-only download are only marked (see [Ingestion pipeline](../domains/ingestion-pipeline.md#re-downloading-low-quality-audio)) | `missing` |
 | `artist_credits` | Re-credits every song from its MusicBrainz recording (older songs without one are re-parsed), merges duplicate artists, fixes names, deletes unused artists; saves a report | `preview`, `apply` |
@@ -99,6 +100,14 @@ Before answering, any `running` row that hasn't reported progress for 15 minutes
 `lyrics_alignment` also has `repairReasons`: how many songs needing repair have each reason (see [Lyrics API](lyrics.md#library-alignment-stats)).
 
 Run `status` is `queued`, `running`, `interrupted`, `pausing`, `paused`, `done`, `failed` or `cancelled`; the first five are active, and a job with an active run can't start another. `total` is `null` until the task has selected its rows. `hasReport` is `true` on a finished run of a job that saves a report. A lyrics alignment run queues one alignment job per song and then waits on them: it stays `running`, `total` is the songs it queued, `done` how many have finished, and `waiting` how many haven't (`null` on every other run). It closes as `done` when the last one finishes. Reading the jobs list, recent runs or the overview brings these counts up to date.
+
+### Get One Job
+
+```http
+GET /api/admin/jobs/{kind}
+```
+
+One entry of the jobs list, without working out the others. `404` for an unknown kind.
 
 ### Recent Runs
 

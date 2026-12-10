@@ -15,6 +15,7 @@ export type JobKind =
   | "lyrics_heard"
   | "long_lyric_lines"
   | "audio_source"
+  | "redo_ai_lyrics"
   | "artist_credits";
 
 export type RunMode =
@@ -188,6 +189,18 @@ export function useBatchJobs() {
         query.state.data?.jobs.some((job) => job.activeRun)
           ? ACTIVE_POLL_MS
           : IDLE_POLL_MS,
+    },
+  );
+}
+
+/** One job, for a page that follows just it: counting every job is slow. */
+export function useBatchJob(kind: JobKind) {
+  return useApiQuery<BatchJob, readonly ["admin-jobs", "one", JobKind]>(
+    ["admin-jobs", "one", kind] as const,
+    `admin/jobs/${kind}`,
+    {
+      refetchInterval: (query) =>
+        query.state.data?.activeRun ? ACTIVE_POLL_MS : IDLE_POLL_MS,
     },
   );
 }

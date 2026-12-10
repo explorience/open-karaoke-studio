@@ -48,6 +48,9 @@ reconnects whenever those change. After a `1008` it waits for new credentials in
 4. Otherwise the server sends `{"type": "session_connected", ...}` with `is_session_owner` (true
    only for the session owner's JWT), the current performance state and the session's
    [presence](#presence). A bad token is reported first as a non-fatal `auth_failed {reason}`.
+   The admin Live page sends `{"type": "authenticate", "remote": true, "token": "…"}` instead. It
+   has no device: the JWT must belong to the host of this running session, or it gets
+   `auth_failed` and a 1008 close. It has the owner's rights and no presence.
 5. Client sends initial messages to join rooms:
    - `{"type": "join_performance"}`
    - `{"type": "join_queue_room"}`
@@ -145,6 +148,7 @@ interface JobData {
 |------|-------------|---------|
 | `playback_play` | Song started playing | none |
 | `playback_pause` | Song paused | none |
+| `playback_restart` | The host asked for the song from the start; the stage does it | none |
 | `song_loaded` | Song loaded, ready to play | `{ state: PerformanceState }` |
 | `song_ready` | Song fully ready | `{ state: PerformanceState }` |
 | `song_failed` | The song's audio didn't load | `{ state: PerformanceState }` |
@@ -184,7 +188,7 @@ interface JobData {
 
 | Type | Description | Sender | Payload |
 |------|-------------|--------|---------|
-| `authenticate` | Must be the first message; see Connection Flow | All | `{ device_id: string, token?: string }` |
+| `authenticate` | Must be the first message; see Connection Flow | All | `{ device_id: string, token?: string }`, or `{ remote: true, token: string }` from the admin Live page |
 | `join_performance` | Subscribe to performance state | All | none |
 | `join_queue_room` | Subscribe to queue updates | All | none |
 | `request_queue_update` | Request current queue | All | none |
@@ -210,6 +214,7 @@ interface JobData {
 | `update_player_state` | Update playback position. The first report past 90% of the song logs it as sung | Host | `{ isPlaying?, currentTime?, duration? }` |
 | `playback_play` | Start playback. The first play of a ready song marks it as played, and takes back a turn `song_failed` gave back | Host | none |
 | `playback_pause` | Pause playback | Host | none |
+| `playback_restart` | Start the song over. Relayed to the stage, not stored | Host | none |
 | `reset_player_state` | Reset playback | Host | none |
 | `song_loaded` | Song loaded | Host | `{ songId, duration, currentTime?, isPlaying? }` |
 | `song_ready` | Song ready to play | Host | `{ songId, duration, currentTime?, isPlaying?, isReady? }` |
@@ -314,6 +319,7 @@ sequenceDiagram
 | `update_player_state` | ✅ | ❌ |
 | `playback_play` | ✅ | ❌ |
 | `playback_pause` | ✅ | ❌ |
+| `playback_restart` | ✅ | ❌ |
 | `song_loaded` | ✅ | ❌ |
 | `song_ready` | ✅ | ❌ |
 | `song_failed` | ✅ | ❌ |
@@ -349,13 +355,13 @@ sequenceDiagram
 | Code | Meaning |
 |------|---------|
 | 1000 | Normal closure (client-initiated disconnect) |
-| 1008 | Not a member of this live session (bad code, bad or inactive device, or no `authenticate`). The client does not reconnect. |
+| 1008 | Not a member of this live session (bad code, bad or inactive device, no `authenticate`, or a Live page whose account doesn't host it). The client does not reconnect. |
 
 ### Client Behavior
 
 - **Reconnect on disconnect**: Clients should attempt to reconnect with exponential backoff (max 30s)
 - **Session recovery**: On reconnect, clients re-send `join_performance` and `join_queue_room`
-- **Grace period**: When the host's last open device disconnects, a 30-second grace period starts before session termination
+- **Grace period**: When the stage has left and the host's last open device or Live page disconnects, a 30-second grace period starts before session termination
 
 ---
 

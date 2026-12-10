@@ -23,7 +23,11 @@ from app.api.dependencies import (
 )
 from app.db.models import DbSong, KaraokeQueueItem, LyricsLineFix, User
 from app.exceptions import ServiceError
-from app.jobs.lyrics_dispatch import enqueue_song_alignment, realign_hand_picked_lyrics
+from app.jobs.lyrics_dispatch import (
+    enqueue_lyrics_redo,
+    enqueue_song_alignment,
+    realign_hand_picked_lyrics,
+)
 from app.limiter import limiter
 from app.repositories.lyrics_feedback_repository import (
     LyricsFeedbackRepository,
@@ -52,6 +56,7 @@ from app.services.lyrics_option_service import (
 )
 from app.services.lyrics_origin import mark_lyrics_not_transcript
 from app.services.lyrics_service import LyricsService
+from app.services.session_service import find_host_session
 from app.services.syncedlyrics_service import SyncedLyricsService
 from app.ws.lyrics import broadcast_lyrics_changed
 
@@ -1017,11 +1022,19 @@ def _song_or_404(song_id: str, db: Session) -> DbSong:
     return song
 
 
-def _tell_session(request: Request, requester: RequesterContext, song_id: str) -> None:
-    if not requester.session_id:
+def _tell_session(
+    request: Request, requester: RequesterContext, song_id: str, db: Session
+) -> None:
+    """Have the requester's session reload the song's lyrics: the one their device
+    is in or, for a host on no session device (the admin Live page), their own."""
+    session_id = requester.session_id
+    if session_id is None and requester.user is not None:
+        hosted = find_host_session(db, requester.user.id)
+        session_id = hosted.session_id if hosted else None
+    if not session_id:
         return
     manager = getattr(request.app.state, "session_manager", None)
-    from_thread.run(broadcast_lyrics_changed, manager, requester.session_id, song_id)
+    from_thread.run(broadcast_lyrics_changed, manager, session_id, song_id)
 
 
 @router.get("/songs/{song_id}/options", response_model=List[dict])
@@ -1061,7 +1074,7 @@ def use_song_lyrics_option(
         )
     except OptionNotUsable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    _tell_session(request, requester, song_id)
+    _tell_session(request, requester, song_id, db)
     return result
 
 
@@ -1088,5 +1101,35 @@ def use_next_song_lyrics_option(
         )
     except OptionNotUsable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    _tell_session(request, requester, song_id)
+    _tell_session(request, requester, song_id, db)
     return result
+
+
+@router.post("/songs/{song_id}/redo", response_model=dict, status_code=202)
+def redo_song_ai_lyrics(
+    song_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Transcribe a song with AI lyrics again, ahead of library-wide runs.
+
+    The new lyrics replace the old ones, unless the song is on a stage or its
+    lyrics were picked by hand: then they're another copy to switch to.
+    """
+    song = _song_or_404(song_id, db)
+    if not song.lyrics_from_transcript:
+        raise HTTPException(status_code=409, detail="This song doesn't have AI lyrics")
+    if not FileService().get_vocals_path(song_id, ".mp3").exists():
+        raise HTTPException(status_code=409, detail="This song's vocals are missing")
+    try:
+        queued = enqueue_lyrics_redo(song)
+    except Exception as exc:
+        logger.error("Couldn't queue a lyrics redo: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=503, detail="Couldn't reach the job queue"
+        ) from exc
+    if not queued:
+        raise HTTPException(
+            status_code=409, detail="This song's lyrics are already being worked on"
+        )
+    return {"songId": song_id, "queued": True}

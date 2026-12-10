@@ -24,6 +24,7 @@ from app.schemas.song import SongResponse
 from app.services.admin_overview import build_overview
 from app.services.batch_jobs import (
     JOBS,
+    BatchJob,
     UnknownJob,
     UnsupportedMode,
     get_job,
@@ -67,19 +68,18 @@ def list_jobs(
     repo = BatchRunRepository(db)
     repo.refresh_handed_off()
     repo.interrupt_stale()
-    jobs = []
-    for job in JOBS.values():
-        jobs.append(
-            {
-                "kind": job.kind,
-                "modes": list(job.modes),
-                "canPause": job.pausable,
-                **job_summary(db, job),
-                "lastRun": serialize_run(repo.last_finished(job.kind)),
-                "activeRun": serialize_run(repo.active(job.kind)),
-            }
-        )
-    return {"jobs": jobs}
+    return {"jobs": [_describe_job(db, repo, job) for job in JOBS.values()]}
+
+
+def _describe_job(db: Session, repo: BatchRunRepository, job: BatchJob) -> dict:
+    return {
+        "kind": job.kind,
+        "modes": list(job.modes),
+        "canPause": job.pausable,
+        **job_summary(db, job),
+        "lastRun": serialize_run(repo.last_finished(job.kind)),
+        "activeRun": serialize_run(repo.active(job.kind)),
+    }
 
 
 @router.get("/jobs/runs")
@@ -94,6 +94,24 @@ def list_runs(
     return {
         "runs": [serialize_run(run) for run in repo.recent(limit, kinds=JOBS.keys())]
     }
+
+
+@router.get("/jobs/{kind}")
+def get_batch_job(
+    kind: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """One batch job, as `GET /jobs` lists it. Counting every job reads the
+    whole library; this is for a page that follows just one."""
+    try:
+        job = get_job(kind)
+    except UnknownJob:
+        raise HTTPException(status_code=404, detail=f"No batch job called {kind}")
+    repo = BatchRunRepository(db)
+    repo.refresh_handed_off()
+    repo.interrupt_stale()
+    return _describe_job(db, repo, job)
 
 
 @router.post("/jobs/{kind}/run", status_code=202)

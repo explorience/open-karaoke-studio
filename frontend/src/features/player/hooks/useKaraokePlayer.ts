@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useMemo } from "react";
+import { useEffect, useCallback, useMemo, useRef } from "react";
 import { useKaraokePlayerStore } from "@/stores/useKaraokePlayerStore";
 import { useShallow } from "zustand/react/shallow";
 import { useSongs } from "@/hooks/api/useSongs";
@@ -38,6 +38,7 @@ export const useKaraokePlayer = (
     seek: storeSeek,
     setSongAndLoad,
     load,
+    unloadSong,
     setVocalVolume,
     setInstrumentalVolume,
     setLyricsSize,
@@ -64,6 +65,7 @@ export const useKaraokePlayer = (
       seek: s.seek,
       setSongAndLoad: s.setSongAndLoad,
       load: s.load,
+      unloadSong: s.unloadSong,
       setVocalVolume: s.setVocalVolume,
       setInstrumentalVolume: s.setInstrumentalVolume,
       setLyricsSize: s.setLyricsSize,
@@ -129,6 +131,15 @@ export const useKaraokePlayer = (
     storeError,
     load,
   ]);
+
+  // The song was taken off the queue with nothing after it (Skip on the Live
+  // page, Remove): stop it. Only when it goes away while this is mounted: a
+  // player that just mounted has no song until the queue loads.
+  const previousSongId = useRef(songId);
+  useEffect(() => {
+    if (previousSongId.current && !songId) void unloadSong();
+    previousSongId.current = songId;
+  }, [songId, unloadSong]);
 
   // Auto-play: a new song starts by itself after the stage's 3-2-1. See
   // useSongStart; that is the one place a song start is decided.

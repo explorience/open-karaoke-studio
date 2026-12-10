@@ -201,6 +201,12 @@ def capture_current_option(db: Session, song: DbSong) -> Optional[LyricsOption]:
             LyricsOption(
                 song_id=song.id,
                 source=source,
+                # Which model wrote a transcript (see add_transcript_option).
+                provider=(
+                    (alignment or {}).get("asr_model")
+                    if source == "transcript"
+                    else None
+                ),
                 kind=kind,
                 content=content,
                 words_key=key,
@@ -276,6 +282,51 @@ def option_for_replacement(
         _score_found(option, song, set())
     option.drop_reason = None
     _set_found_timing(option, lrc, alignment)
+    db.flush()
+    return option
+
+
+def add_transcript_option(
+    db: Session,
+    song: DbSong,
+    *,
+    lrc: str,
+    alignment: Optional[dict[str, Any]],
+    model: str,
+    apart_from: Optional[LyricsOption],
+) -> LyricsOption:
+    """A new AI transcript of the song as an option, with its timing.
+
+    It gets a row of its own even when its words are those of `apart_from`
+    (the lyrics on screen), whose timing has to stay as it is. The same
+    transcript made twice is one option. Doesn't commit.
+    """
+    repo = LyricsOptionRepository(db)
+    option = next(
+        (
+            o
+            for o in repo.for_song(str(song.id), with_timing=True)
+            if o.source == "transcript"
+            and o.content == lrc
+            and (apart_from is None or o.id != apart_from.id)
+        ),
+        None,
+    )
+    if option is None:
+        option = repo.add(
+            LyricsOption(
+                song_id=song.id,
+                source="transcript",
+                kind="synced",
+                content=lrc,
+                words_key=lyrics_words_key(lrc, "synced"),
+                status="found",
+            )
+        )
+    option.provider = model
+    _score_found(option, song, set())
+    if alignment is not None:
+        _set_found_timing(option, lrc, alignment)
     db.flush()
     return option
 
@@ -449,8 +500,18 @@ def option_attempt(option: LyricsOption) -> dict[str, Any]:
     }
 
 
-def attempts_from_options(options: list[LyricsOption]) -> list[dict[str, Any]]:
-    """Alignment attempts for the usable options, most confident first."""
+def attempts_from_options(
+    options: list[LyricsOption], shown_id: Optional[int] = None
+) -> list[dict[str, Any]]:
+    """Alignment attempts for the usable options, most confident first.
+
+    While an AI transcript is on screen (`shown_id`), the song's other
+    transcripts are only for people to switch to: they fit the vocals as well
+    as it does, so an older one could win its place back.
+    """
+    shown = next((o for o in options if o.id == shown_id), None)
+    if shown is not None and shown.source == "transcript":
+        options = [o for o in options if o is shown or o.source != "transcript"]
     return [
         option_attempt(option) for option in options if option.status in USABLE_STATUSES
     ]
@@ -562,11 +623,18 @@ def list_options(db: Session, song: DbSong) -> list[dict[str, Any]]:
         capture_current_option(db, song)
         db.commit()
     options = LyricsOptionRepository(db).for_song(str(song.id), with_timing=True)
-    return [
+    listed = [
         option_to_dict(option, song.lyrics_option_id, _shown_timing(song))
         for option in options
         if option.status in USABLE_STATUSES
     ]
+    # A song transcribed again has its earlier transcripts too.
+    transcripts = [entry for entry in listed if entry["source"] == "transcript"]
+    newest = max((entry["id"] for entry in transcripts), default=None)
+    for entry in transcripts:
+        if entry["id"] != newest:
+            entry["label"] += " (older)"
+    return listed
 
 
 def use_option(

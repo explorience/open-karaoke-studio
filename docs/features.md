@@ -859,9 +859,6 @@ How it works: [Sessions, Queue & Realtime](/domains/sessions-realtime).
 - [useSessionConnection.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/session/hooks/useSessionConnection.ts) - Connection logic
 
 **Known Limitations:**
-- If the host has two owner devices connected (the TV and their signed-in phone) and either one
-  drops, the session ends 30 seconds later even though the other is still connected (found in the
-  code, not yet reproduced)
 - The recap playlist is keyed by the 4-letter code, so a later session that reuses a code can get
   an old playlist
 
@@ -911,6 +908,32 @@ How it works: [Player, Stage & Performance](/domains/player-stage).
 **Known Limitations:**
 - Play and Restart are always disabled on the phone; the TV starts songs by itself
 - No fullscreen button: the TV owns fullscreen
+
+### Live Page
+**As a host with an admin account, I want to run the night from a second device** so the stage can stay on the lyrics.
+
+**Features:**
+- **Admin → Live**, on a phone, tablet or laptop, and on several at once. It never plays sound or
+  takes over the stage
+- **Now singing:** song, singer, time, play/pause, restart, skip, vocal and music levels. Once the
+  song ends, Play becomes "Play next" with the singer's name and starts the turn the TV's handoff
+  screen shows
+- **Lyrics for this song:** the line on screen, earlier/later, and switching to another copy
+- **The rotation** (rotation mode): who sings next and the rotation in order, with the handoff
+  screen's buttons: skip their turn, add someone at the turn, remove anyone from the rotation (with
+  an undo)
+- **Up next:** move, remove and play now. Each song shows if it's processing, failed or has AI lyrics
+- **Queue a song for someone:** pick a name from the rotation or type a new one, search the
+  songbook, tap a song. For a guest without a phone, or a song that went in under the wrong name
+- **Redo AI lyrics:** transcribes a song again, or all of them in the background. A waiting song gets
+  the new lyrics; the song on stage gets them as a copy to switch to. Lyrics someone picked or
+  edited aren't replaced, and the old ones stay a copy
+
+**How it works:** [Sessions § The Live page](/domains/sessions-realtime#the-live-page),
+[Lyrics § Redo AI lyrics](/domains/lyrics-system#redo-ai-lyrics)
+
+**Key Files:**
+- [features/admin/live/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/admin/live) - The page
 
 ---
 
@@ -1170,11 +1193,11 @@ its sign-in (at most a day)
 | **Playback** | 7 features | ✅ Working (Now-Playing Bar not yet checked on the TV) |
 | **Lyrics** | 4 features | ⚠️ Paste doesn't clear synced lyrics |
 | **Session** | 3 features | ✅ All working |
-| **Performance** | 1 feature | ✅ Working (not yet checked on a phone) |
+| **Performance** | 2 features | ✅ Working (not yet checked on a phone) |
 | **Processing** | 3 features | ✅ Working (Processing List not yet checked on the TV) |
 | **Metadata** | 2 features | ✅ All working |
 | **Auth & Users** | 3 features | ⚠️ Registration is open |
-| **TOTAL** | **30 features** | |
+| **TOTAL** | **31 features** | |
 
 ---
 

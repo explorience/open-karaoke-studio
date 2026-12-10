@@ -190,6 +190,7 @@ class TestListJobs:
             "lyrics_heard",
             "long_lyric_lines",
             "audio_source",
+            "redo_ai_lyrics",
         }
 
     def test_long_lyric_lines_counts_songs_with_a_line_too_long(self, client, db):

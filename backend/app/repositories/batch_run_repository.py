@@ -355,6 +355,17 @@ class BatchRunRepository:
         run = self.get(run_id)
         return run is not None and run.status in ("pausing", "paused")
 
+    def still_waiting(self, run_id: int, task_id: Optional[str] = None) -> bool:
+        """The task is alive, waiting to start its next song. Returns whether
+        someone paused the run; raises when it was stopped or taken over."""
+        run = self._active_or_raise(run_id)
+        self._check_owner(run, task_id)
+        if run.status == "interrupted":
+            run.status = "running"
+        run.updated_at = utc_now()
+        self.db.commit()
+        return run.status in ("pausing", "paused")
+
     def mark_paused(self, run_id: int) -> None:
         """The task stopped between songs because the run was paused."""
         run = self.get(run_id)

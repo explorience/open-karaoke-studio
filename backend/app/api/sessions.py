@@ -38,7 +38,7 @@ from app.services.roster_service import (
     resolve_or_create_performer_verbose,
     singer_history,
 )
-from app.services.session_service import deactivate_session
+from app.services.session_service import deactivate_session, find_host_session
 from app.services.turn_service import compute_turn
 from app.utils.clock import utc_now
 from app.utils.owner_tag import session_owner_tag
@@ -366,18 +366,7 @@ def get_my_session(
     """
     Get the host's current active session, or null if none exists.
     """
-    # Same shape as get_or_create_my_session: filter expiry in SQL and take the newest,
-    # so a stale row cannot mask a live session and make this report "no session".
-    session = (
-        db.query(KaraokeSession)
-        .filter(
-            KaraokeSession.host_user_id == current_user.id,
-            KaraokeSession.is_active.is_(True),
-            KaraokeSession.expires_at > utc_now(),
-        )
-        .order_by(KaraokeSession.created_at.desc())
-        .first()
-    )
+    session = find_host_session(db, current_user.id)
 
     if not session:
         return None

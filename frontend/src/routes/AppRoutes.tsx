@@ -12,6 +12,7 @@ import Entry from "../pages/Entry";
 import AdminThreeTrackComparePage from "../pages/AdminThreeTrackComparePage";
 import AdminLayout from "../features/admin/AdminLayout";
 import AdminIndex from "../features/admin/AdminIndex";
+import AdminLivePage from "../features/admin/live/AdminLivePage";
 import AdminJobsPage from "../features/admin/AdminJobsPage";
 import AdminUsersPage from "../features/admin/AdminUsersPage";
 import AdminAcoustIdPage from "../features/admin/AdminAcoustIdPage";
@@ -62,6 +63,7 @@ const AppRoutes: React.FC = () => (
       <Route element={<RequireCapability admin />}>
         <Route path="/admin" element={<AdminLayout />}>
           <Route index element={<AdminIndex />} />
+          <Route path="live" element={<AdminLivePage />} />
           <Route path="lyrics-reports" element={<AdminLyricsReportsPage />} />
           <Route path="lyrics-feedback" element={<AdminLyricsFeedbackPage />} />
           <Route path="lost-line-fixes" element={<AdminLostLineFixesPage />} />

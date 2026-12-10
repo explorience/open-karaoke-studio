@@ -124,7 +124,9 @@ def _attempts_from_options(song_id: str, *, search: bool = True) -> list[dict]:
             return []
         options = options_service.merge_found(session, song, found)
         session.commit()
-        return options_service.attempts_from_options(options)
+        return options_service.attempts_from_options(
+            options, shown_id=song.lyrics_option_id
+        )
 
 
 def _format_synced_attempts(attempts: list[dict]) -> list[dict]:
