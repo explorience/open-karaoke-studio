@@ -1068,6 +1068,22 @@ replace** picks a plain-only result. `LyricsDisplay` only offers paste when the 
 at all, so it is unaffected. The other two are affected. Found by reading the code. It has not
 been reproduced in the app.
 
+### Timing from the recording packs lines together where no line was heard
+
+Lyrics timed from the recording (`plan_retiming` → `align_line_chunks`) are cut into chunks at
+the lines the transcript clearly heard. Where the transcript gives no anchor line for a long
+stretch, typically repeated "whoa oh" choruses or a long instrumental, one chunk spans it and
+forced alignment packs its lines into a fraction of the time they're sung, too early. The
+retime from ASR in the alignment waterfall (`_retime_from_asr`), web lyrics and the lyrics
+check's "Timed from the recording" copies all go through this path.
+
+The [JamendoLyrics benchmark](https://github.com/spencerfrost/open-karaoke-studio/tree/master/backend/scripts/experiments/jamendo_benchmark)
+measures it against hand-marked word times: 80% of words start within 0.3 s, but the average
+error is 0.84 s, driven by a few songs where this happens. In Ridgway "Fire Inside", 17 lines
+sung from 159 s to 255 s were aligned between 159 s and 180 s. Given the right line starts,
+the same aligner gets 91% of words within 0.3 s, so the gap is in finding the lines, not in
+placing the words.
+
 ### Duplication between the layers
 
 | What | Copies | Where |
