@@ -2,6 +2,7 @@ import React from "react";
 import { Composition } from "remotion";
 import { evenBeats } from "./beats";
 import { OPEN_BACKGROUNDS } from "./components/CoverBackgrounds";
+import { LINK_CARD_SIZE, LinkCard } from "./LinkCard";
 import { FPS, OPEN_PREVIEW_FRAMES, SHOWCASE_FRAMES, Showcase } from "./Showcase";
 import { CLOSE_SHOT_BEATS, CloseShot } from "./shots/CloseShot";
 import { FIND_SHOT_BEATS, FindShot } from "./shots/FindShot";
@@ -41,5 +42,7 @@ export const Root: React.FC = () => (
       />
     ))}
     <Composition id="CloseShot" component={CloseShot} durationInFrames={beatsLong(CLOSE_SHOT_BEATS)} {...SIZE} />
+    {/* The app's link-preview image (frontend/public/og-image.png). */}
+    <Composition id="LinkCard" component={LinkCard} durationInFrames={1} fps={FPS} {...LINK_CARD_SIZE} />
   </>
 );

@@ -130,6 +130,9 @@ All of these are described in `.env.example`:
 - `VITE_DEMO_RECORDING_URL`, `VITE_DOCS_URL`: links for the entry page's **Watch the demo** button
   and the guided tour. Both are frontend build args, so rebuild the frontend image after changing
   them. See [Demo Accounts](/demo-accounts) for the live demo.
+- `VITE_PUBLIC_URL`: the site's public address, such as `https://karaoke.example.com`. Link
+  previews on LinkedIn, Slack and the like show the app's card image only when it's set, because
+  they need the image's full URL. Also a frontend build arg.
 
 Most age-restricted YouTube videos need a linked account. Link one in the app, under **Admin →
 YouTube account**. Use a spare Google account: YouTube can ban accounts used for downloading.

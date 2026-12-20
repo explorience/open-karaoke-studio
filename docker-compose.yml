@@ -147,6 +147,8 @@ services:
         VITE_DEMO_RECORDING_URL: ${VITE_DEMO_RECORDING_URL:-}
         # Docs site the guided tour's "how this works" links point to; hidden when empty.
         VITE_DOCS_URL: ${VITE_DOCS_URL:-}
+        # The site's public address, for the link-preview image (og:image needs a full URL).
+        VITE_PUBLIC_URL: ${VITE_PUBLIC_URL:-}
     restart: unless-stopped
     stop_grace_period: 5s
     ports:
