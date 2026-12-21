@@ -4,6 +4,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
+import { socketUrl } from "@/lib/socketUrl";
 import { useAuthStore } from "@/stores/authStore";
 import { useSessionStore } from "@/stores/sessionStore";
 
@@ -112,32 +113,10 @@ class JobsWebSocketService {
     }
 
     try {
-      // Use the WebSocket URL that goes through Vite proxy in development
-      // or directly to FastAPI in production
-      let socketUrl: string;
+      const url = socketUrl("/ws/jobs");
+      logger.debug("Attempting to connect to FastAPI WebSocket at:", url);
 
-      if (import.meta.env.DEV) {
-        // Development mode - use the current host to leverage Vite proxy (/ws -> localhost:5124)
-        socketUrl = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws/jobs`;
-        logger.debug(
-          "Development mode - using Vite proxy for WebSocket:",
-          socketUrl,
-        );
-      } else {
-        // Production mode - use FastAPI WebSocket directly
-        const backendUrl =
-          import.meta.env.VITE_BACKEND_URL ||
-          `${window.location.protocol}//${window.location.host}`;
-        socketUrl = `${backendUrl.replace("http", "ws")}/ws/jobs`;
-        logger.debug(
-          "Production mode - using direct FastAPI WebSocket:",
-          socketUrl,
-        );
-      }
-
-      logger.debug("Attempting to connect to FastAPI WebSocket at:", socketUrl);
-
-      this.websocket = new WebSocket(socketUrl);
+      this.websocket = new WebSocket(url);
       this.setupEventHandlers();
     } catch (error) {
       logger.error("Failed to initialize WebSocket connection:", error);

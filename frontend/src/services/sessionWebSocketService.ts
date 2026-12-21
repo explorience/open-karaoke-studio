@@ -8,6 +8,7 @@
 
 import { useConnectionStore } from "@/stores/connectionStore";
 import { createLogger } from "@/lib/logger";
+import { socketUrl } from "@/lib/socketUrl";
 import { useAuthStore } from "@/stores/authStore";
 import type { PerformerPresence } from "@/types/Presence";
 
@@ -129,17 +130,8 @@ type EventData =
   | { mode: LyricsOptionsMode }
   | undefined;
 
-function socketUrl(sessionId: string): string {
-  if (import.meta.env.DEV) {
-    // Development mode - use the current host to leverage Vite proxy
-    return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws/session/${sessionId}`;
-  }
-  // Production mode - use direct URLs
-  const backendUrl =
-    import.meta.env.VITE_BACKEND_URL ||
-    `${window.location.protocol}//${window.location.host}`;
-  return `${backendUrl.replace("http", "ws")}/ws/session/${sessionId}`;
-}
+const sessionSocketUrl = (sessionId: string) =>
+  socketUrl(`/ws/session/${sessionId}`);
 
 class SessionWebSocketService {
   private websocket: WebSocket | null = null;
@@ -300,7 +292,7 @@ class SessionWebSocketService {
     this.reconnectTimeout = setTimeout(() => {
       this.reconnectAttempts++;
       if (this.currentSessionId) {
-        this.initializeConnection(socketUrl(this.currentSessionId));
+        this.initializeConnection(sessionSocketUrl(this.currentSessionId));
       }
     }, delay);
   }
@@ -386,7 +378,7 @@ class SessionWebSocketService {
     this.memberDeviceId = deviceId;
     this.reconnectAttempts = 0;
 
-    this.initializeConnection(socketUrl(sessionId));
+    this.initializeConnection(sessionSocketUrl(sessionId));
   }
 
   /**
@@ -398,7 +390,7 @@ class SessionWebSocketService {
     this.disconnect();
     this.currentSessionId = sessionId;
     this.isRemote = true;
-    this.initializeConnection(socketUrl(sessionId));
+    this.initializeConnection(sessionSocketUrl(sessionId));
   }
 
   /**
