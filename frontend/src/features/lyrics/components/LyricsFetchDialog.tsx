@@ -92,6 +92,8 @@ export const LyricsFetchDialog: React.FC<LyricsFetchDialogProps> = ({
         });
       }, 100);
     }
+    // Runs once per opening, not again when the song's data is refetched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, song?.id]);
 
   // Handle manual provider change - triggered directly by button click, not via useEffect

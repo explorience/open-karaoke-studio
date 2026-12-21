@@ -2,9 +2,9 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [master]
+    branches: [master, develop]
   pull_request:
-    branches: [master]
+    branches: [master, develop]
 
 jobs:
   # ─────────────────────────────────────────────
@@ -53,31 +53,43 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    # The same major version docker-compose.yml deploys
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.13'
 
       - name: Cache pip
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-cpu-${{ hashFiles('backend/requirements*.txt') }}
+          key: ${{ runner.os }}-pip-cpu-${{ hashFiles('backend/requirements*') }}
           restore-keys: ${{ runner.os }}-pip-cpu-
 
       - name: Install system dependencies
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg libsndfile1
 
-      # Install CPU torch FIRST so the requirements files don't pull CUDA builds
+      # Install CPU torch FIRST so the requirements files don't pull CUDA builds.
+      # Keep the version in step with backend/Dockerfile.
       - name: Install CPU-only PyTorch
-        run: pip install --no-cache-dir torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+        run: pip install --no-cache-dir torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install Python dependencies
-        run: |
-          pip install --no-cache-dir "audio-separator>=0.17.0"
-          pip install --no-cache-dir -r requirements-dev.txt
+        run: pip install --no-cache-dir -r requirements-dev.txt -c requirements.lock
 
       - name: Format check (black + isort)
         run: |
@@ -92,7 +104,7 @@ jobs:
       - name: Run tests
         run: pytest -m "not slow and not external and not performance"
         env:
-          DATABASE_URL: sqlite:///:memory:
+          TEST_DATABASE_URL: postgresql+psycopg2://postgres:ci@localhost:5432/postgres
           CELERY_BROKER_URL: memory://
           CELERY_RESULT_BACKEND: cache+memory://
           LIBRARY_DIR: /tmp/karaoke_library

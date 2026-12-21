@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 # Load environment variables from .env file
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
 
-from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
@@ -219,7 +219,7 @@ if __name__ == "__main__":
     port = 5123  # run_api.sh, the Dockerfile and the Vite proxy all use 5123
 
     logger.info("Starting Open Karaoke Studio API Server on http://0.0.0.0:%s", port)
-    print(f"🚀 Starting Open Karaoke Studio FastAPI Backend")
+    print("🚀 Starting Open Karaoke Studio FastAPI Backend")
     print(f"📖 API Documentation: http://localhost:{port}/docs")
     print(f"🔍 Alternative Docs: http://localhost:{port}/redoc")
     print(f"❤️  Health Check: http://localhost:{port}/api/health")

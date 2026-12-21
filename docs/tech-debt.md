@@ -109,23 +109,19 @@ Routes raise the typed error, or nothing.
 
 ---
 
-### 39. Unpinned Dependencies, Unmaintained JWT Library
+### 39. Unmaintained JWT Library
 
 **Severity:** 🟠 IMPORTANT
 
-**Location:** `backend/requirements.txt`, `backend/app/services/auth_service.py`
+**Location:** `backend/app/services/auth_service.py`
 
-**Problem:** 32 of the 33 requirements are `>=` ranges, so every Docker build installs whatever
-was released most recently. Nothing records which versions prod is running, and a release
-upstream can break a build that changed nothing. `python-jose`, which signs and checks every
-login token, has gone years between releases, and FastAPI's own docs moved to PyJWT.
+**Problem:** `python-jose`, which signs and checks every login token, has gone years between
+releases, and FastAPI's own docs moved to PyJWT.
 
-**Impact:** MEDIUM — prod builds aren't reproducible, and auth depends on an abandoned library.
+**Impact:** MEDIUM — auth depends on an abandoned library.
 
-**Recommendation:** Keep `requirements.txt` as the list of direct dependencies. Generate a
-locked `requirements.lock` from it with `uv pip compile`, and install the lock in the
-Dockerfile and `setup.sh`. Swap `python-jose` for PyJWT: HS256 tokens are the same format, so
-existing logins survive.
+**Recommendation:** Swap `python-jose` for PyJWT. HS256 tokens are the same format, so existing
+logins survive.
 
 ---
 

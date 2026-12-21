@@ -29,7 +29,6 @@ from .audio import compute_rms_curve, load_sung_vocals
 from .gpu_memory import is_cuda_out_of_memory
 from .lyrics_analysis import (
     LrcLine,
-    SectionBreakCandidate,
     analyze_timing_gaps,
     fuse_candidates,
     parse_lrc_lines,
@@ -196,7 +195,7 @@ def analyze_global_offset(
         OffsetAnalysisResult with estimated_offset, confidence, and per-anchor data.
     """
     lines = parse_lrc_lines(lrc_content)
-    text_lines = [l for l in lines if l["text"]]
+    text_lines = [ln for ln in lines if ln["text"]]
 
     if not text_lines:
         logger.warning("No text lines found in LRC content")
@@ -231,14 +230,13 @@ def analyze_global_offset(
     fused = fuse_candidates(high_conf) if high_conf else []
 
     # Map after_line_index → the LrcLine that comes right after the break
-    line_by_index: dict[int, LrcLine] = {l["line_index"]: l for l in text_lines}
     for candidate in fused:
         # We want the line that starts the new section — that is the next text line
         # after the gap, not the last line before the gap.
         gap_after_idx = candidate["after_line_index"]
         # Find the first text line whose line_index > gap_after_idx
         next_text = next(
-            (l for l in text_lines if l["line_index"] > gap_after_idx), None
+            (ln for ln in text_lines if ln["line_index"] > gap_after_idx), None
         )
         if next_text and next_text not in [a for a, _ in anchors]:
             anchors.append((next_text, "section_boundary"))

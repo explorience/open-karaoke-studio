@@ -277,7 +277,6 @@ def _persist_initial_lyrics_candidate(
         return (False, False)
 
     from app.db.database import get_db_session
-    from app.repositories.song_repository import SongRepository
 
     persisted_plain_lyrics = False
     persisted_synced_lyrics = False
@@ -575,7 +574,6 @@ def _persist_asr_fallback(
     run_token: tuple | None = None,
 ) -> bool:
     from app.db.database import get_db_session
-    from app.repositories.song_repository import SongRepository
 
     formatted_synced_lyrics = _format_synced_lyrics_for_storage(
         transcription["synced_lyrics"]
@@ -1931,7 +1929,6 @@ def _align_song_lyrics(
     logger.info("[PIPELINE] align_song_lyrics starting for song %s", song_id)
     from app.config import get_config
     from app.db.database import get_db_session
-    from app.repositories.song_repository import SongRepository
 
     task_started_at = perf_counter()
     lyrics_job = job_repository.get_by_id(_get_lyrics_job_id(song_id))

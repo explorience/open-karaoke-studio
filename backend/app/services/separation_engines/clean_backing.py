@@ -29,7 +29,7 @@ import logging
 import shutil
 import threading
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional
 
 import librosa
 import numpy as np

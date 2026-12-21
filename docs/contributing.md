@@ -16,7 +16,7 @@ cp .env.example .env    # set JWT_SECRET_KEY, SECRET_KEY, ADMIN_USERNAME, ADMIN_
 
 cd backend
 python3 -m venv venv && source venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -c requirements.lock
 alembic upgrade head
 cd ../frontend && pnpm install && cd ..
 
@@ -54,6 +54,10 @@ pnpm test:run
 # Docs (from docs/): fails on dead links
 pnpm run build
 ```
+
+The backend tests run on PostgreSQL. They start a temporary server with `initdb` and `pg_ctl`
+(installed with PostgreSQL) and delete it afterwards. To use a running server instead, set
+`TEST_DATABASE_URL` to one you can create databases on.
 
 ## Where things are
 

@@ -11,7 +11,6 @@ by HuggingFace in ~/.cache/huggingface/.
 """
 
 import logging
-import os
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -132,7 +131,7 @@ def _lrc_lines_to_segments(lrc_lines: list[LrcLine]) -> list[dict]:
     The final line gets a generous 10-second window.
     """
     segments = []
-    content_lines = [l for l in lrc_lines if l["text"].strip()]
+    content_lines = [ln for ln in lrc_lines if ln["text"].strip()]
 
     for i, line in enumerate(content_lines):
         start_s = line["timestamp"]
@@ -432,7 +431,7 @@ def align_lyrics_to_vocals(
         log_lyrics_event(song_id, "lyrics_lrc_parse_empty")
         return None
 
-    content_lines = [l for l in lrc_lines if l["text"].strip()]
+    content_lines = [ln for ln in lrc_lines if ln["text"].strip()]
     if not content_lines:
         logger.warning("align_lyrics_to_vocals: no non-blank LRC lines found")
         log_lyrics_event(song_id, "lyrics_lrc_content_empty")
