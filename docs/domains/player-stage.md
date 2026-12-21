@@ -941,6 +941,13 @@ stems locally, and the phone never does. Even if they were enabled, a guest's `p
 `update_player_state` would be refused (`permission_denied`), since those are owner-only. The
 stage starts songs by itself, so the panel keeps these small.
 
+### "Sing it now" cuts off the song that's playing
+
+The confirm screen's "Sing it now" (`useSongActions.handlePlayAs`) queues the song and calls
+`/play` straight away, whatever is current. A stage left on song select doesn't follow the
+playing song, so it gives no sign that anything is playing. Two stages can run at once (see
+[Sessions](./sessions-realtime.md#known-debt)), and either can start a song over the other's.
+
 ### Smaller things
 
 - **`connect()` stacks listeners.** Each call registers nine handlers and overwrites

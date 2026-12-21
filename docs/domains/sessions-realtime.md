@@ -812,7 +812,15 @@ rings.
   isn't handed over, and `POST` replaces it. A failed generation still can't be retried, since
   the failed job is this session's own.
 - **`/skip` (skip the song playing now) doesn't record `performance_history`**, and touches the
-  turn only to give back an unstarted song's, unlike moving on with `/play`. It has no frontend caller today, so this is latent.
+  turn only to give back an unstarted song's, unlike moving on with `/play`. The Live page's Next
+  calls it when nothing that can start is waiting.
+- **Any number of browsers can be the stage.** Every browser signed in as the host that opens
+  `/stage` joins the live session through `POST /my` as a `stage` device with an owner socket.
+  Nothing marks one of them as the player, so two stages each play the song, and either can start
+  another.
+- **The recap playlist always fails.** `session_playlist.py` calls
+  `YoutubeMusicService.create_playlist`, which doesn't exist, so every generation job ends
+  `failed` with an `AttributeError`.
 - **`join-by-id` uses the caller's IP as the device id** and returns no `device_id`. That makes it
   a device that can never authenticate as a member. The client only takes this path when the code
   isn't 4 characters, which since `session_id == display_code` never happens.
