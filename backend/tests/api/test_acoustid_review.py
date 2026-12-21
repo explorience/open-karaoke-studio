@@ -12,10 +12,10 @@ SONG_ID = "song-acoustid"
 
 
 @pytest.fixture
-def mock_celery():
-    with patch("app.jobs.celery_app.celery") as celery:
-        celery.send_task.return_value = Mock(id="task-1")
-        yield celery
+def mock_queue():
+    with patch("app.jobs.task_queue.task_queue") as queue:
+        queue.send_task.return_value = "task-1"
+        yield queue
 
 
 def _add_song(db, **fields):
@@ -40,7 +40,7 @@ def _fetch(db):
 
 
 class TestAcceptSuggestion:
-    def test_renames_links_and_confirms(self, client, db, mock_celery):
+    def test_renames_links_and_confirms(self, client, db, mock_queue):
         _add_song(db)
 
         resp = client.post(f"/api/songs/{SONG_ID}/fingerprint/suggestion/accept")
@@ -52,11 +52,11 @@ class TestAcceptSuggestion:
         assert song.acoustid_fingerprint_status == "matched"
         assert song.acoustid_suggested_recording_id is None
         assert song.metadata_confirmed_at is not None
-        mock_celery.send_task.assert_called_once_with(
+        mock_queue.send_task.assert_called_once_with(
             "enrich_song_artist_credits", args=[SONG_ID], kwargs={"picked": True}
         )
 
-    def test_without_a_suggestion_is_409(self, client, db, mock_celery):
+    def test_without_a_suggestion_is_409(self, client, db, mock_queue):
         _add_song(
             db,
             acoustid_fingerprint_status="matched",
@@ -66,9 +66,9 @@ class TestAcceptSuggestion:
         resp = client.post(f"/api/songs/{SONG_ID}/fingerprint/suggestion/accept")
 
         assert resp.status_code == 409
-        mock_celery.send_task.assert_not_called()
+        mock_queue.send_task.assert_not_called()
 
-    def test_unknown_song_is_404(self, client, mock_celery):
+    def test_unknown_song_is_404(self, client, mock_queue):
         resp = client.post("/api/songs/nope/fingerprint/suggestion/accept")
         assert resp.status_code == 404
 
@@ -100,7 +100,7 @@ class TestKeepCurrent:
 
 
 class TestApplyPickedRecording:
-    def test_confirms_and_clears_the_suggestion(self, client, db, mock_celery):
+    def test_confirms_and_clears_the_suggestion(self, client, db, mock_queue):
         _add_song(db)
 
         resp = client.post(

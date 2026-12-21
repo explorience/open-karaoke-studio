@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from app.db.models import Job, JobStatus, JobStep
+from app.jobs.task_queue import task_queue
 from app.repositories.job_repository import JobRepository
 from app.utils.cleanup_jobs import (
     INTERRUPTED_ERROR,
@@ -12,7 +13,7 @@ from app.utils.cleanup_jobs import (
 from app.utils.clock import utc_now
 
 
-def _add_job(job_id, status, step=None, song_id=None):
+def _add_job(job_id, status, step=None, song_id=None, task_id=None, age=timedelta()):
     JobRepository().create(
         Job(
             id=job_id,
@@ -20,7 +21,8 @@ def _add_job(job_id, status, step=None, song_id=None):
             status=status,
             step=step,
             song_id=song_id,
-            created_at=utc_now(),
+            task_id=task_id,
+            created_at=utc_now() - age,
         )
     )
 
@@ -43,11 +45,24 @@ def test_fails_started_jobs_and_their_songs(add_song, fetch_song):
     assert song.error_message == INTERRUPTED_SONG_MESSAGE
 
 
-def test_leaves_pending_jobs_for_the_broker():
-    _add_job("waiting", JobStatus.PENDING, JobStep.ALIGN)
+def test_leaves_pending_jobs_whose_task_is_waiting():
+    old = timedelta(hours=1)
+    aligning = task_queue.send_task("align_song_lyrics", args=["song-1"])
+    task_queue.send_task("process_audio_job", args=["by-argument"])
+    _add_job("aligning", JobStatus.PENDING, JobStep.ALIGN, task_id=aligning, age=old)
+    _add_job("by-argument", JobStatus.PENDING, JobStep.SEPARATE, age=old)
 
-    assert fail_interrupted_jobs(["lyrics"]) == 0
-    assert JobRepository().get_job("waiting").status == JobStatus.PENDING
+    assert fail_interrupted_jobs(["audio", "lyrics"]) == 0
+
+
+def test_fails_pending_jobs_nothing_will_run():
+    _add_job("lost", JobStatus.PENDING, JobStep.ALIGN, age=timedelta(hours=1))
+    # Its task may be about to be queued.
+    _add_job("just-added", JobStatus.PENDING, JobStep.ALIGN)
+
+    assert fail_interrupted_jobs(["lyrics"]) == 1
+    assert JobRepository().get_job("lost").status == JobStatus.FAILED
+    assert JobRepository().get_job("just-added").status == JobStatus.PENDING
 
 
 def test_only_touches_the_restarted_workers_queues():

@@ -10,7 +10,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![PyTorch](https://img.shields.io/badge/PyTorch-Demucs%20%2B%20Roformer-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org)
-[![Celery](https://img.shields.io/badge/Celery-Redis-37814A?logo=celery&logoColor=white)](https://docs.celeryq.dev)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-data%20%2B%20job%20queue-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 <br />
@@ -50,12 +50,15 @@ NVIDIA Shield, driven by its remote. Guests can use their phone's browser, or th
 flowchart LR
     Phones["Guests' phones"] <-->|"REST + WebSocket"| API
     Stage["Stage<br/>(TV browser)"] <-->|"REST + WebSocket"| API
-    API["FastAPI"] --> DB[("Postgres")]
-    API -->|jobs| Redis[("Redis")]
-    Redis --> Audio["Audio worker<br/>yt-dlp · Demucs · Roformer"]
-    Redis --> Lyrics["Lyrics worker<br/>LRCLIB · WhisperX"]
-    Redis --> Enrich["Enrichment worker<br/>MusicBrainz · AcoustID"]
-    Audio & Lyrics & Enrich --> DB
+    API["FastAPI"] <--> DB[("Postgres<br/>data + job queue")]
+    DB <--> Audio["Audio lane<br/>yt-dlp · Demucs · Roformer"]
+    DB <--> Lyrics["Lyrics lane<br/>LRCLIB · WhisperX"]
+    DB <--> Enrich["Enrichment lane<br/>MusicBrainz · AcoustID"]
+    subgraph Worker
+        Audio
+        Lyrics
+        Enrich
+    end
 ```
 
 - **Three separate tracks.** Demucs splits the voice from the music, then a Roformer model splits
@@ -67,8 +70,8 @@ flowchart LR
 - **One session, many screens.** Every device in a session shares one WebSocket channel, and
   everything about the session is stored by session, so the stage and every phone stay in step.
   A refresh doesn't end the night.
-- **Nothing slow happens in a request.** Downloading, separation and lyric timing run as Celery
-  jobs on their own workers, and their progress streams to the app.
+- **Nothing slow happens in a request.** Downloading, separation and lyric timing run in
+  a separate worker, and their progress shows up in the app.
 
 The [architecture overview](docs/architecture.md) covers each part in depth, with diagrams.
 
@@ -90,7 +93,7 @@ ports, backups and updating.
 
 ## Develop
 
-FastAPI and Celery on Python 3.13, and React 19 with TypeScript, Vite and Tailwind CSS v4.
+FastAPI on Python 3.13, and React 19 with TypeScript, Vite and Tailwind CSS v4.
 [Contributing](docs/contributing.md) covers local setup, tests and checks.
 
 ## Documentation

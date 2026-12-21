@@ -47,7 +47,7 @@ func main() {
 
 	// Create and register all 4 services
 	manager.Register(service.NewBackend(cfg.ProjectRoot))
-	manager.Register(service.NewCelery(cfg.ProjectRoot))
+	manager.Register(service.NewWorker(cfg.ProjectRoot))
 	manager.Register(service.NewFrontend(cfg.ProjectRoot, cfg.BuildFrontend))
 	manager.Register(service.NewDocs(cfg.ProjectRoot))
 

@@ -27,7 +27,7 @@ features:
     details: "Manage song queue with easy reordering and session-based isolation for multiple concurrent sessions."
   
   - title: "Modern Tech Stack"
-    details: "React 19 frontend with FastAPI backend, PostgreSQL database, and Celery for background jobs."
+    details: "React 19 frontend with FastAPI backend, PostgreSQL database and job queue, and one background worker."
   
   - title: "Self-Hosted"
     details: "Run entirely on your own infrastructure. No cloud dependencies, full data privacy."

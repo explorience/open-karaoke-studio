@@ -78,15 +78,15 @@ keep_as_previous() {
 }
 
 # API and web first: a few seconds' gap that the stage plays through (songs are
-# already in its memory) and every page reconnects after. Celery last: a
+# already in its memory) and every page reconnects after. The worker last: a
 # recreated worker first finishes the task it is running, so this can wait a
 # minute or two; new songs queue meanwhile. Compose only recreates containers
 # whose image or settings changed.
 swap_in() {
     docker compose up -d --no-deps --wait api frontend
     echo -e "${GREEN}✅ API and web swapped${NC}"
-    echo -e "${BLUE}⏳ Swapping the Celery workers once their current tasks finish...${NC}"
-    docker compose up -d --no-deps celery
+    echo -e "${BLUE}⏳ Swapping the worker once its current tasks finish...${NC}"
+    docker compose up -d --no-deps --remove-orphans worker
 }
 
 COMMAND=${1:-up}
@@ -99,7 +99,7 @@ case $COMMAND in
         # Docker would create a missing bind-mount folder owned by root
         mkdir -p karaoke_library
 
-        docker compose up -d --build
+        docker compose up -d --build --remove-orphans
 
         echo ""
         echo -e "${GREEN}✅ Started${NC}"
@@ -177,12 +177,12 @@ case $COMMAND in
         docker compose exec api /bin/bash
         ;;
 
-    shell-celery)
-        docker compose exec celery /bin/bash
+    shell-worker)
+        docker compose exec worker /bin/bash
         ;;
 
     *)
-        echo "Usage: $0 {up|down|logs|restart|update|rollback|backup|shell-api|shell-celery}"
+        echo "Usage: $0 {up|down|logs|restart|update|rollback|backup|shell-api|shell-worker}"
         echo ""
         echo "  up             Build and start everything"
         echo "  down           Stop everything"
@@ -192,7 +192,7 @@ case $COMMAND in
         echo "  rollback       Go back to the version before the last update"
         echo "  backup         Dump the database to backups/"
         echo "  shell-api      Open a shell in the API container"
-        echo "  shell-celery   Open a shell in the Celery container"
+        echo "  shell-worker   Open a shell in the worker container"
         exit 1
         ;;
 esac

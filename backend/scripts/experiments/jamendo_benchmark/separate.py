@@ -10,8 +10,8 @@ app's lyrics functions read them as they read a song's:
   alignment and transcription hear the lead without the backing vocals.
 - mix/<song>/: vocals.mp3 is the unseparated song, no separation at all.
 
-Songs already separated are skipped. The GPU is shared with dev and prod
-Celery; run when they're idle, and run again to pick up songs that failed.
+Songs already separated are skipped. The GPU is shared with the dev and prod
+workers; run when they're idle, and run again to pick up songs that failed.
 
     python scripts/experiments/jamendo_benchmark/separate.py
 """

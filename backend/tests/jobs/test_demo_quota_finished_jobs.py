@@ -2,7 +2,7 @@
 
 The quotas count `jobs` rows, so a download must leave its row behind when it
 finishes. Runs process_youtube_job to completion against the test database,
-mocking only the download, the separation engine and Celery dispatch, then asks
+mocking only the download, the separation engine and queuing other tasks, then asks
 the quota check whether the demo session may download again.
 """
 
@@ -70,9 +70,8 @@ def pipeline(library):
             "app.jobs.audio_tasks.run_separation_with_fallback",
             return_value=(True, "three_track"),
         ),
-        patch("app.jobs.audio_tasks.celery.send_task"),
+        patch("app.jobs.audio_tasks.task_queue.send_task"),
         patch("app.jobs.audio_tasks.send_song_step"),
-        patch.object(process_youtube_job, "update_state"),
         patch("librosa.get_duration", return_value=191.0),
         patch("torch.cuda.empty_cache"),
     ):
@@ -102,11 +101,7 @@ def _finish_download(db, session_id):
         ),
         skip_events=True,
     )
-    process_youtube_job.push_request(retries=0)
-    try:
-        result = process_youtube_job.run(job_id, VIDEO_ID, METADATA)
-    finally:
-        process_youtube_job.pop_request()
+    result = process_youtube_job(job_id, VIDEO_ID, METADATA)
     assert result["status"] == "success"
     return job_id
 

@@ -486,13 +486,13 @@ nothing.
 
 [`scripts/docker-prod.sh`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/scripts/docker-prod.sh)
 `update` builds while the old containers keep serving, swaps in the API and web, waits for the
-API's health check, then swaps Celery, whose workers finish their running task first.
+API's health check, then swaps the worker, which finishes the tasks it's on first.
 
 ```mermaid
 flowchart LR
     Build["build<br/><i>old containers still serving</i>"] --> Tag["running images →<br/>:previous"]
     Tag --> Web["api + frontend<br/><i>~5 s gap, taps retry</i>"]
-    Web --> Celery["celery<br/><i>after its current task</i>"]
+    Web --> Worker["worker<br/><i>after its current tasks</i>"]
     Roll["rollback"] -- ":previous → :latest,<br/>no build" --> Web
 ```
 

@@ -1,5 +1,5 @@
 """
-Fixtures for Celery job tests.
+Fixtures for job tests.
 
 Jobs open their own sessions with get_db_session(), which writes to the shared throwaway
 database set up in tests/conftest.py. Tests seed rows with `add_song` and read back what

@@ -13,6 +13,7 @@ from app.db.database import SessionLocal
 from app.db.models import BatchRun
 from app.jobs._batch_runs import resume_interrupted_runs
 from app.jobs.batch_tasks import batch_backfill_duration
+from app.jobs.task_queue import Request
 from app.repositories.batch_run_repository import STALE_AFTER, BatchRunRepository
 from app.utils.clock import utc_now
 
@@ -107,7 +108,7 @@ class TestPause:
     def test_a_paused_run_does_not_resume_when_the_worker_starts(self, songs):
         run_id = _new_run(status="paused", item_ids=SONGS)
 
-        with patch("app.jobs.celery_app.celery.send_task") as send_task:
+        with patch("app.jobs.task_queue.task_queue.send_task") as send_task:
             assert resume_interrupted_runs(["enrichment"]) == 0
 
         send_task.assert_not_called()
@@ -116,7 +117,7 @@ class TestPause:
     def test_a_pausing_run_whose_worker_restarted_is_paused(self, songs):
         run_id = _new_run(status="pausing", item_ids=SONGS)
 
-        with patch("app.jobs.celery_app.celery.send_task") as send_task:
+        with patch("app.jobs.task_queue.task_queue.send_task") as send_task:
             resume_interrupted_runs(["enrichment"])
 
         send_task.assert_not_called()
@@ -202,14 +203,14 @@ class TestPause:
 
 class TestTakenOver:
     """A run paused while queued, then resumed, can have two tasks in the
-    queue if the worker missed the revoke. Only the newer one works it."""
+    queue if the first started just then. Only the newer one works it."""
 
     def test_the_task_the_run_was_not_last_queued_as_stops(self, songs):
-        run_id = _new_run(celery_task_id="new-task")
+        run_id = _new_run(task_id="new-task")
 
         with patch("librosa.get_duration", return_value=200.0) as measure:
-            batch_backfill_duration.apply(
-                kwargs={"mode": "missing", "run_id": run_id}, task_id="old-task"
+            batch_backfill_duration.run_as(
+                Request(id="old-task"), mode="missing", run_id=run_id
             )
 
         measure.assert_not_called()
@@ -217,18 +218,18 @@ class TestTakenOver:
         assert (run.status, run.done, run.finished_at) == ("queued", 0, None)
 
     def test_the_task_the_run_was_queued_as_works_it(self, songs):
-        run_id = _new_run(celery_task_id="new-task")
+        run_id = _new_run(task_id="new-task")
 
         with patch("librosa.get_duration", return_value=200.0):
-            batch_backfill_duration.apply(
-                kwargs={"mode": "missing", "run_id": run_id}, task_id="new-task"
+            batch_backfill_duration.run_as(
+                Request(id="new-task"), mode="missing", run_id=run_id
             )
 
         run = _fetch_run(run_id)
         assert (run.status, run.done) == ("done", len(songs))
 
     def test_a_task_overtaken_mid_run_stops_before_its_next_song(self, songs):
-        run_id = _new_run(celery_task_id="old-task")
+        run_id = _new_run(task_id="old-task")
         measured = []
 
         def get_duration(path):
@@ -239,8 +240,8 @@ class TestTakenOver:
             return 200.0
 
         with patch("librosa.get_duration", side_effect=get_duration):
-            batch_backfill_duration.apply(
-                kwargs={"mode": "missing", "run_id": run_id}, task_id="old-task"
+            batch_backfill_duration.run_as(
+                Request(id="old-task"), mode="missing", run_id=run_id
             )
 
         run = _fetch_run(run_id)

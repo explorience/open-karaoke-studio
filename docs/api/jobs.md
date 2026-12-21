@@ -10,7 +10,7 @@ Complete API documentation for background job management and monitoring.
 
 ## Overview
 
-The Jobs API manages background processing tasks for audio separation, YouTube downloads, and other long-running operations. Jobs are processed asynchronously using Celery workers and updates are broadcast via WebSocket.
+The Jobs API manages background processing tasks for audio separation, YouTube downloads, and other long-running operations. Jobs are processed asynchronously by the background worker and updates are broadcast via WebSocket.
 
 **All Jobs API endpoints require an admin account.** They cover every session's jobs, and host accounts include the public demo ones. Guests and the stage follow their own jobs over `/ws/jobs` instead.
 
@@ -92,7 +92,7 @@ GET /api/jobs
     {
       "id": "job-uuid",
       "song_id": "song-uuid",
-      "task_id": "celery-task-id",
+      "task_id": "task-uuid",
       "filename": "song_file_identifier",
       "title": "Song Title",
       "artist": "Artist Name",
@@ -133,7 +133,7 @@ GET /api/jobs/{job_id}
 {
   "id": "job-uuid",
   "song_id": "song-uuid",
-  "task_id": "celery-task-id",
+  "task_id": "task-uuid",
   "filename": "song_file_identifier",
   "title": "Song Title",
   "artist": "Artist Name",
@@ -187,7 +187,7 @@ POST /api/jobs/{job_id}/cancel
 }
 ```
 
-Cancelling revokes the underlying Celery task (`SIGTERM`) and marks the job as cancelled. Jobs that are already `completed`, `failed`, or `cancelled` return `400 Bad Request`.
+Cancelling marks the job as cancelled. A job still waiting comes off the queue; one that has started is stopped within a second or so, by killing the process running it. Jobs that are already `completed`, `failed`, or `cancelled` return `400 Bad Request`.
 
 **Note:** New processing jobs are created through the source-specific endpoints — [YouTube download](youtube.md) or [Reprocess Song](songs.md#reprocess-song) — not through the Jobs API itself.
 

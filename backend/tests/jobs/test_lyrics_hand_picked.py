@@ -66,7 +66,7 @@ def _run(
     extra_patches=(),
     **task_kwargs,
 ):
-    """Run align_song_lyrics with the database, Celery and WhisperX mocked out."""
+    """Run align_song_lyrics with the database, the queue and WhisperX mocked out."""
     mock_repo = MagicMock()
     mock_repo.fetch.return_value = song
     mocks = {}

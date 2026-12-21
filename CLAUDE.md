@@ -6,11 +6,11 @@ Open Karaoke Studio is a self-hosted AI-powered karaoke app for small gatherings
 - YouTube download + AI vocal separation (Demucs)
 - Real-time WebSocket synchronization
 - Session-based queue management
-- Background processing (Celery)
+- Background processing (own worker, queue in PostgreSQL)
 
 Don't take shortcuts for the sake of simplicity. Don't aim for enterprise-level solutions, but don't cut corners due to the app's small size either.
 
-**Stack**: FastAPI + React 19 + TypeScript | SQLite/PostgreSQL + Redis | Vite + Tailwind CSS v4
+**Stack**: FastAPI + React 19 + TypeScript | PostgreSQL (data and task queue) | Vite + Tailwind CSS v4
 
 **Monorepo** with independent frontend/backend services.
 
@@ -26,14 +26,14 @@ Optimized for 5–10 concurrent users, not enterprise.
 
 - Backend: `http://0.0.0.0:5123` · Frontend: `http://localhost:5193`
 - Services usually already run via tmux. **Do NOT start dev servers unless explicitly asked.**
-- **NEVER restart API/frontend via tmux** — they hot-reload automatically on file changes. (Celery does NOT hot-reload — see `.claude/rules/backend.md`.)
+- **NEVER restart services via tmux** — API, frontend and worker reload on file changes (the worker finishes the task it's on first).
 - Prod is built from the working tree (`./scripts/docker-prod.sh update`), uncommitted files included. Git status and commits say nothing about what's deployed.
-- tmux session `open-karaoke-studio`, window 0 (`services`): pane 0.0 = API, 0.1 = Celery, 0.2 = Frontend.
+- tmux session `open-karaoke-studio`, window 0 (`services`): pane 0.0 = API, 0.1 = Worker, 0.2 = Frontend.
 
 ```bash
-# Capture logs (console output for Celery is only visible here / in logs/celery.log)
+# Capture logs (console output for the worker is also in logs/worker.log)
 tmux capture-pane -t open-karaoke-studio:0.0 -p | tail -20   # API server
-tmux capture-pane -t open-karaoke-studio:0.1 -p | tail -20   # Celery workers
+tmux capture-pane -t open-karaoke-studio:0.1 -p | tail -20   # Worker
 tmux capture-pane -t open-karaoke-studio:0.2 -p | tail -20   # Frontend
 
 # Setup: see README "Getting Started" (first admin comes from ADMIN_USERNAME/ADMIN_PASSWORD)
@@ -43,7 +43,7 @@ tmux capture-pane -t open-karaoke-studio:0.2 -p | tail -20   # Frontend
 ## Path-Scoped Rules
 
 Topic conventions live in `.claude/rules/` and load automatically when Claude reads matching files:
-- `backend.md` (`backend/**`) — venv, pytest, style, logging, errors, DB/Alembic, Celery.
+- `backend.md` (`backend/**`) — venv, pytest, style, logging, errors, DB/Alembic, background tasks.
 - `frontend.md` (`frontend/**`) — pnpm commands, logging, state, components.
 - `websocket.md` (`backend/app/ws/**`, `frontend/src/{services,stores}/**`) — endpoints + session isolation.
 - `docs.md` (`backend/app/**`, `frontend/src/**`, `docs/**`) — which domain doc each code area updates, and how docs are written.

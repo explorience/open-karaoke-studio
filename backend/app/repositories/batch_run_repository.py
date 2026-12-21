@@ -28,7 +28,7 @@ STALE_MESSAGE = (
 # A run whose task hands its songs to other jobs (lyrics alignment queues one
 # job per song) keeps those jobs' ids under this report key while it waits.
 WAITING_ON_KEY = "waitingOnJobs"
-# The Celery tasks behind those jobs. A song's job id is the same whoever
+# The tasks behind those jobs. A song's job id is the same whoever
 # queued it, so pausing or stopping the run only touches jobs still on these.
 WAITING_TASKS_KEY = "waitingOnTasks"
 # Job statuses that mean a handed-off song hasn't finished.
@@ -131,7 +131,7 @@ class BatchRunRepository:
         return run
 
     def set_task_id(self, run: BatchRun, task_id: str) -> None:
-        run.celery_task_id = task_id
+        run.task_id = task_id
         self.db.commit()
 
     def interrupt_stale(self) -> int:
@@ -142,7 +142,7 @@ class BatchRunRepository:
         progress write marks the run running again. Runs waiting on their
         songs' own jobs are left alone: they have no task to resume, and
         refresh_handed_off keeps them current. Queued rows too: a queued run's
-        message waits safely in the broker, however long the queue ahead of it.
+        task waits safely in its table, however long the queue ahead of it.
         """
         cutoff = utc_now() - STALE_AFTER
         # A pausing run whose task went quiet has stopped one way or another.
@@ -524,14 +524,14 @@ class BatchRunRepository:
     def _check_owner(run: BatchRun, task_id: Optional[str]) -> None:
         """Stop a task that isn't the one the run was last queued as.
 
-        A run paused while queued has its task revoked, and Resume queues a
-        new one. A worker that missed the revoke (it was down) starts both,
-        and the enrichment worker runs several tasks at once, so without this
-        both would work the same songs and count each twice. Whoever queues a
+        A run paused while queued has its task cancelled, and Resume queues a
+        new one. The first may have started at that very moment, and the
+        enrichment worker runs several tasks at once, so without this both
+        would work the same songs and count each twice. Whoever queues a
         run's task saves its id on the row first (queue_run_task). A task
         called directly, or a run with no id saved, is not checked.
         """
-        if task_id and run.celery_task_id and run.celery_task_id != task_id:
+        if task_id and run.task_id and run.task_id != task_id:
             raise RunTakenOver(run.id)
 
     @staticmethod

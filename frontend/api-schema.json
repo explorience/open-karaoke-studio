@@ -10475,9 +10475,6 @@
       },
       "WorkerStatusResponse": {
         "properties": {
-          "brokerReachable": {
-            "type": "boolean"
-          },
           "workers": {
             "items": {
               "type": "string"
@@ -10493,7 +10490,6 @@
         },
         "type": "object",
         "required": [
-          "brokerReachable",
           "workers",
           "queues"
         ]

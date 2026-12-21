@@ -10,7 +10,7 @@ type Source int
 const (
 	SourceSystem Source = iota
 	SourceBackend
-	SourceCelery
+	SourceWorker
 	SourceFrontend
 	SourceDocs
 )
@@ -21,8 +21,8 @@ func (s Source) String() string {
 		return "system"
 	case SourceBackend:
 		return "backend"
-	case SourceCelery:
-		return "celery"
+	case SourceWorker:
+		return "worker"
 	case SourceFrontend:
 		return "frontend"
 	case SourceDocs:

@@ -14,17 +14,16 @@ This runs on the audio worker's `audio_backfill` queue, which it only takes
 from when `audio` (songs people are adding) is empty.
 """
 
+import logging
 import shutil
 import threading
 from pathlib import Path
 from typing import Optional
 
-from celery.utils.log import get_task_logger
-
-from .celery_app import celery
 from .song_steps import send_song_step
+from .task_queue import task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 AUDIO_BACKFILL_QUEUE = "audio_backfill"
 ENGINE_TYPE = "three_track"
@@ -96,14 +95,7 @@ def _move_into_place(staging: Path, song_dir: Path) -> None:
             (song_dir / name).unlink(missing_ok=True)
 
 
-@celery.task(
-    name="upgrade_song_audio_source",
-    # Requeued, not lost, when the audio worker stops mid-song: the batch run
-    # waits on this task's result.
-    acks_late=True,
-    reject_on_worker_lost=True,
-    track_started=True,
-)
+@task_queue.task(name="upgrade_song_audio_source")
 def upgrade_song_audio_source(song_id: str) -> str:
     """Download the song again as an audio-only stream and separate it.
 

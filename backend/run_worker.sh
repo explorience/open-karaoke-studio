@@ -1,5 +1,5 @@
 #!/bin/bash
-echo "Starting Open Karaoke Studio Celery Worker..."
+echo "Starting Open Karaoke Studio worker..."
 source venv/bin/activate
 
 # Configure environment variables safely
@@ -26,9 +26,4 @@ export OMP_NUM_THREADS="1" # Prevent OpenMP conflicts
 # Display database URL
 echo "Using database URL: $DATABASE_URL"
 
-# Display broker URL if available
-if [ ! -z "$CELERY_BROKER_URL" ]; then
-    echo "Using broker URL: $CELERY_BROKER_URL"
-fi
-
-exec ./celery_workers.sh
+exec python -m app.jobs.worker --reload

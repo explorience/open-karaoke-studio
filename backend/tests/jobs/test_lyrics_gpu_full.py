@@ -10,11 +10,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 import torch
-from celery.exceptions import Retry
 
 from app.db.models import JobStatus
 from app.jobs._shared import TRANSIENT_RETRY_DELAYS
 from app.jobs.lyrics_tasks import align_song_lyrics
+from app.jobs.task_queue import Request, Retry
 from app.services.gpu_memory import is_cuda_out_of_memory, track_gpu_memory
 
 SONG_ID = "song-gpu-full"
@@ -72,13 +72,10 @@ def _run(*, attempt_error, retries=0):
                 side_effect=lambda *_args, **_kwargs: nullcontext(),
             )
         )
-        align_song_lyrics.push_request(retries=retries)
         try:
-            mocks.result = align_song_lyrics.run(SONG_ID)
+            mocks.result = align_song_lyrics.run_as(Request(retries=retries), SONG_ID)
         except Retry:
             mocks.result = Retry
-        finally:
-            align_song_lyrics.pop_request()
     return mocks
 
 
@@ -137,11 +134,7 @@ def test_a_crash_outside_the_attempts_fails_the_job(add_song, vocals):
         pytest.raises(EOFError),
     ):
         with patch("app.jobs.lyrics_tasks._complete_lyrics_alignment_job") as complete:
-            align_song_lyrics.push_request(retries=0)
-            try:
-                align_song_lyrics.run(SONG_ID)
-            finally:
-                align_song_lyrics.pop_request()
+            align_song_lyrics(SONG_ID)
 
     assert complete.call_args.kwargs["status"] == JobStatus.FAILED
     assert complete.call_args.kwargs["error"] == "EOFError: "
