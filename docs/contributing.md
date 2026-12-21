@@ -99,6 +99,7 @@ pnpm run types:api
 | `backend/alembic/versions/` | Database migrations |
 | `frontend/src/features/` | One folder per area: library, songs, lyrics, session, queue, player, stage, performance, admin, demo, tour |
 | `frontend/src/stores/`, `services/` | Zustand stores and the REST and WebSocket clients |
+| `mobile/` | The guests' phone app, made with Expo. It imports hooks, types and sockets from `frontend/src/` |
 | `tv-app/` | The Android TV app for the NVIDIA Shield |
 | `cli/` | `oks-cli`, a Go tool for running the dev services |
 | `showcase/` | The showcase video, made with Remotion |
@@ -113,6 +114,12 @@ Everything about a session (player state, performance controls, the queue) is st
 [WebSocket protocol](/websocket-protocol) has the details.
 
 ## Making changes
+
+The phone app in `mobile/` uses the web app's `types/`, `hooks/api/`, WebSocket services and
+several feature hooks directly. After changing one of those, also run `pnpm type-check` and
+`pnpm test` in `mobile/`. The
+[README there](https://github.com/spencerfrost/open-karaoke-studio/blob/master/mobile/README.md)
+explains the import rules.
 
 When a change alters behaviour that a doc describes, update that doc in the same commit: the
 area's doc in `docs/domains/`, its page in `docs/api/` for an endpoint, the

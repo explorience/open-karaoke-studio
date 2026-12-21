@@ -775,6 +775,24 @@ popup at `/join/<CODE>?guest-window`. Pressing it again brings back the same win
 signing a new guest in. A browser that refuses `sessionStorage` keeps a guest window's identity in
 memory, so it's lost on reload but never falls back to the shared area.
 
+### The phone app
+
+[`mobile/`](https://github.com/spencerfrost/open-karaoke-studio/tree/master/mobile) is the guest's
+side as an Expo app. It has the songbook, Add a song and the performance controls, and nothing for
+the host. To the server it is an ordinary guest: it joins with `POST /join-by-code` as a
+`performer` device and uses the same two sockets, through the web app's own
+`sessionWebSocketService` and `jobsWebSocketService`.
+
+It has its own `sessionStore`, for guests only:
+
+- The server's address comes from the TV's QR code and is stored with the session.
+- On launch it checks the stored session with `GET /{id}/info`. A 401, 403, 404 or 410 forgets
+  it. If the server doesn't answer, the session is kept and the app offers to try again.
+- `auth_failed` with `not_a_member` runs the same check, so a phone that was taken out of the
+  session goes back to the Join screen.
+- After coming back from the background it sends `request_queue_update`, and reconnects if there
+  is no answer within 4 seconds.
+
 ## Session recap playlist
 
 When the host ends the night, `endSession()` fires `POST /api/sessions/{id}/playlist` and

@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Open Karaoke",
+    "slug": "open-karaoke-mobile",
+    "scheme": "openkaraoke",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#07060d",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#07060d",
+        "foregroundImage": "./assets/adaptive-icon.png"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Open Karaoke uses the camera to scan the code on the TV.",
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-audio",
+      "expo-secure-store",
+      "expo-image",
+      "expo-font",
+      "expo-asset"
+    ],
+    "experiments": {
+      "tsconfigPaths": false,
+      "typedRoutes": true
+    }
+  }
+}
