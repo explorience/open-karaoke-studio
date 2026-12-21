@@ -73,7 +73,7 @@ job it learns by polling the API process, which reads the `jobs` table. See
 | Route | Auth | What it does |
 |---|---|---|
 | `GET /api/youtube/search` | host **or** session member, 30/min per IP | yt-dlp flat search, returns video candidates with their `library` state |
-| `GET /api/youtube/preview/{video_id}` | none (it's an `<audio>` src), 30/min per IP | 302 redirect to a direct audio stream URL — no download |
+| `GET /api/youtube/preview/{video_id}` | none (it's an `<audio>` src), 30/min per IP | 302 redirect to a direct audio stream URL — no download. `format=m4a` picks audio an iPhone can play |
 | `POST /api/songs/from-youtube` | host **or** session member | What the add-song page calls. Checks the demo quota, restarts the song's failed copy if that's the only one, otherwise creates the song row; queues `process_youtube_job`, broadcasts `job_created`, returns `202` with `songId` and `jobId`. `409` when a working copy exists |
 | `POST /api/youtube/download` | host **or** session member | Queues `process_youtube_job` for a song row that already exists (`POST /api/songs` first), returns `202` with `jobId` |
 | `GET /api/youtube-music/search`, `/suggestions`, `/artist/{id}`, `/artist/{id}/songs`, `/album/{id}/tracks` | host **or** session member, rate limited per IP | `ytmusicapi` browse, in FastAPI's threadpool. Each song carries `library`: ready, processing, or failed (the only copy; adding restarts it), matched by `video_id` or artist + title in two queries per list. An album's tracks take their `videoId` from the album's audio playlist, because the album page gives many of them their music video. `502` when YouTube Music fails |

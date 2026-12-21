@@ -3,7 +3,7 @@ FastAPI router for YouTube search and download endpoints.
 """
 
 import logging
-from typing import Optional
+from typing import Literal, Optional
 
 from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -185,16 +185,24 @@ def search_youtube(
 
 @router.get("/preview/{video_id}")
 @limiter.limit("30/minute")
-def preview_youtube(request: Request, video_id: str):
+def preview_youtube(
+    request: Request,
+    video_id: str,
+    audio_format: Optional[Literal["m4a"]] = Query(None, alias="format"),
+):
     """
     Get a redirect to a direct audio stream URL for previewing a YouTube video.
 
     Extracts the best audio-only stream URL via yt-dlp and issues a 302 redirect,
     allowing the browser to stream audio directly from YouTube's CDN without downloading.
+
+    - **format**: `m4a` for players that can't decode WebM (the iPhone app)
     """
     try:
         youtube_service = YouTubeService()
-        stream_url = youtube_service.get_audio_preview_url(video_id)
+        stream_url = youtube_service.get_audio_preview_url(
+            video_id, prefer_m4a=audio_format == "m4a"
+        )
         return RedirectResponse(url=stream_url, status_code=302)
     except ValidationError as e:
         raise HTTPException(status_code=400, detail=str(e))

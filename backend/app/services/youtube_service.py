@@ -368,12 +368,20 @@ class YouTubeService(YouTubeServiceInterface):
             logger.error("Failed to extract video info for %s: %s", video_id_or_url, e)
             raise ServiceError(f"Failed to extract video information: {e}")
 
-    def get_audio_preview_url(self, video_id: str) -> str:
-        """Extract a direct audio stream URL for preview (no download)."""
+    def get_audio_preview_url(self, video_id: str, prefer_m4a: bool = False) -> str:
+        """Extract a direct audio stream URL for preview (no download).
+
+        `prefer_m4a` asks for AAC first, for players that can't decode WebM
+        (the iPhone's native one).
+        """
         try:
             url = f"https://www.youtube.com/watch?v={video_id}"
             ydl_opts = {
-                "format": "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
+                "format": (
+                    "bestaudio[ext=m4a]/bestaudio"
+                    if prefer_m4a
+                    else "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio"
+                ),
                 "quiet": True,
                 "no_warnings": True,
                 # yt-dlp's own choice of player clients: forcing android/web
@@ -552,7 +560,6 @@ class YouTubeService(YouTubeServiceInterface):
         self, video_info: "dict[str, Any]"
     ) -> "dict[str, Any]":
         """Extract metadata from YouTube video info and return as dict for SongRepository.create or SongRepository.update()"""
-        from app.utils.metadata import filter_youtube_metadata_for_storage
 
         # Extract channel ID with fallback to uploader_id
         channel_id = video_info.get("channel_id") or video_info.get("uploader_id")

@@ -57,6 +57,10 @@ Get a `302` redirect to a direct audio-only stream URL (extracted via yt-dlp), l
 GET /api/youtube/preview/{video_id}
 ```
 
+| Query parameter | Description |
+|---|---|
+| `format` | Optional. `m4a` asks for AAC audio, for players that can't decode WebM (the iPhone's native one, used by the [phone app](https://github.com/spencerfrost/open-karaoke-studio/tree/master/mobile)). Without it, WebM is preferred |
+
 ---
 
 ### Download & Process
