@@ -226,12 +226,9 @@ describe("artwork", () => {
   });
 
   it("names the best lyrics a song has", () => {
-    expect(lyricsKind({ wordSyncedLyrics: "x", syncedLyrics: "y" })).toBe(
-      "word-synced",
-    );
-    expect(lyricsKind({ syncedLyrics: "y", plainLyrics: "z" })).toBe("synced");
-    expect(lyricsKind({ plainLyrics: "z" })).toBe("plain");
-    expect(lyricsKind({ wordSyncedLyrics: null })).toBe("none");
+    expect(lyricsKind({ lyricsType: "word-synced" })).toBe("word-synced");
+    expect(lyricsKind({ lyricsType: null })).toBe("none");
+    expect(lyricsKind({})).toBe("none");
   });
 
   it("leaves out facts that are only half known", () => {

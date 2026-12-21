@@ -28,7 +28,7 @@ import { FingerprintLookupPanel } from "@/features/songs/components/admin/panels
 import { MusicBrainzSearchPanel } from "@/features/songs/components/admin/panels/MusicBrainzSearchPanel";
 import { UploadReplacePanel } from "@/features/songs/components/admin/panels/UploadReplacePanel";
 import { YouTubeMusicReplacePanel } from "@/features/songs/components/admin/panels/YouTubeMusicReplacePanel";
-import type { Song } from "@/types/Song";
+import type { Song, SongDetail } from "@/types/Song";
 import type { SongBasics } from "./SongPanel";
 
 export type FixPanel =
@@ -244,7 +244,7 @@ export const LyricsFixButtons: React.FC<{
   const updateSong = useUpdateSong();
 
   const save = (
-    lyrics: Pick<Song, "plainLyrics" | "syncedLyrics">,
+    lyrics: Pick<SongDetail, "plainLyrics" | "syncedLyrics">,
     close: () => void,
   ) =>
     updateSong.mutate(

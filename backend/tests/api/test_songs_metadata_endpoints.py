@@ -28,7 +28,7 @@ def _make_song(song_id="song-123", status="no_match"):
     song.title = "Test Song"
     song.artist = "Test Artist"
     song.acoustid_fingerprint_status = status
-    song.to_dict.return_value = {
+    song.to_summary_dict.return_value = {
         "id": song_id,
         "title": "Test Song",
         "artist": "Test Artist",

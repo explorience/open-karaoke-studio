@@ -3,7 +3,7 @@ Song database model - Single source of truth.
 """
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Literal, Optional
 
 from sqlalchemy import (
     Boolean,
@@ -166,8 +166,28 @@ class DbSong(Base):
         lazy="joined",
     )
 
+    @property
+    def lyrics_type(self) -> Optional[str]:
+        """The best kind of lyrics the song has."""
+        if self.word_synced_lyrics:
+            return "word-synced"
+        if self.synced_lyrics:
+            return "synced"
+        if self.plain_lyrics:
+            return "plain"
+        return None
+
     def to_dict(self) -> dict:
-        """Convert to API response format - replaces to_pydantic()"""
+        """One song in full (SongResponse)."""
+        return {
+            **self.to_summary_dict(),
+            "plainLyrics": self.plain_lyrics,
+            "syncedLyrics": self.synced_lyrics,
+            "wordSyncedLyrics": self.word_synced_lyrics,
+        }
+
+    def to_summary_dict(self) -> dict:
+        """A song as lists send it (SongSummary): no lyrics text."""
         # Extract year from release_date if available
         year_value = None
         if self.year is not None:
@@ -213,12 +233,10 @@ class DbSong(Base):
             "showName": self.show_name,
             "language": self.language,
             # Lyrics
+            "lyricsType": self.lyrics_type,
             "lyricsHandPicked": self.lyrics_hand_picked_at is not None,
             "lyricsFromTranscript": bool(self.lyrics_from_transcript),
             "lyricsOptionId": self.lyrics_option_id,
-            "plainLyrics": self.plain_lyrics,
-            "syncedLyrics": self.synced_lyrics,
-            "wordSyncedLyrics": self.word_synced_lyrics,
             "explicit": self.explicit,
             "albumHandSet": self.album_hand_set_at is not None,
             # Relational IDs and computed cover URL

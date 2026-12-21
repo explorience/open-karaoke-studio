@@ -3,7 +3,7 @@ Pydantic Schemas for Song objects.
 """
 
 from datetime import datetime
-from typing import Any, List, Literal, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -45,8 +45,11 @@ class AcoustIdSuggestion(BaseModel):
     artist: Optional[str] = None
 
 
-class SongResponse(BaseModel):
-    """Full song response model"""
+LyricsType = Literal["word-synced", "synced", "plain"]
+
+
+class SongSummary(BaseModel):
+    """A song as lists send it: everything but the lyrics text"""
 
     id: str
     title: str
@@ -71,14 +74,15 @@ class SongResponse(BaseModel):
     year: Optional[int] = None
     showName: Optional[str] = None  # Musical/soundtrack, e.g. "Wicked"
     language: Optional[str] = None  # Sung language, Whisper code ("en", "fr")
-    # Lyrics
+    # Lyrics. The text itself is only on SongResponse.
+    # The best kind the song has: what a list shows as a badge
+    lyricsType: Optional[LyricsType] = None
     # A person saved the lyrics; automatic runs only time them
     lyricsHandPicked: bool = False
     # The lyrics are an AI transcript of the recording; some words may be wrong
     lyricsFromTranscript: bool = False
-    plainLyrics: Optional[str] = None
-    syncedLyrics: Optional[str] = None
-    wordSyncedLyrics: Optional[str] = None
+    # The lyrics option on screen; None before options have been found
+    lyricsOptionId: Optional[int] = None
 
     explicit: Optional[bool] = None
     # A person set the album name; automatic album lookups skip the song
@@ -114,6 +118,14 @@ class SongResponse(BaseModel):
     failedAt: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SongResponse(SongSummary):
+    """One song in full. Word timing alone averages 25 KB, so lists leave it out."""
+
+    plainLyrics: Optional[str] = None
+    syncedLyrics: Optional[str] = None
+    wordSyncedLyrics: Optional[str] = None
 
 
 class SongCreateRequest(BaseModel):
@@ -279,7 +291,7 @@ class PaginationInfo(BaseModel):
 class SongSearchResponse(BaseModel):
     """Response model for song search"""
 
-    songs: List[SongResponse]
+    songs: List[SongSummary]
     pagination: PaginationInfo
 
 
@@ -288,7 +300,7 @@ class ArtistInfo(BaseModel):
 
     artist: str
     songCount: int
-    songs: List[SongResponse]
+    songs: List[SongSummary]
 
 
 class ArtistSearchResponse(BaseModel):
@@ -297,6 +309,32 @@ class ArtistSearchResponse(BaseModel):
     artists: List[ArtistInfo]
     totalSongs: int
     totalArtists: int
+    pagination: PaginationInfo
+
+
+class ArtistSongSummary(SongSummary):
+    """A song in an artist's list, with the artist's role on it"""
+
+    role: Literal["primary", "featured"]
+
+
+class ArtistRef(BaseModel):
+    id: int
+    name: str
+    youtubeMusicArtistId: Optional[str] = None
+
+
+class ArtistSongsResponse(BaseModel):
+    """Their own songs first, then the ones they're featured on"""
+
+    songs: List[ArtistSongSummary]
+    artist: ArtistRef
+    pagination: PaginationInfo
+
+
+class ShowSongsResponse(BaseModel):
+    songs: List[SongSummary]
+    show: str
     pagination: PaginationInfo
 
 

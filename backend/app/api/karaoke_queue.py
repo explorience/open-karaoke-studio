@@ -216,7 +216,7 @@ def add_to_queue(
         db.query(KaraokeSession)
         .filter(
             KaraokeSession.session_id == session_code,
-            KaraokeSession.is_active == True,
+            KaraokeSession.is_active.is_(True),
         )
         .first()
     )

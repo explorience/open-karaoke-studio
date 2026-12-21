@@ -34,7 +34,11 @@ export const PerformerSongDrawer: React.FC<PerformerSongDrawerProps> = ({
 }) => {
   const access = useAccess();
   const songActions = useSongActions(song);
-  const { getArtworkUrl } = useSongs();
+  const { getArtworkUrl, useSong } = useSongs();
+  // The list's song has no lyrics text, so ask for it once the drawer is open.
+  const { data: detail, isLoading: lyricsLoading } = useSong(
+    isOpen && song.status !== "error" ? song.id : "",
+  );
   const artworkUrl = getArtworkUrl(song, "large");
 
   const canQueue = access.inSession && Boolean(access.singerName);
@@ -133,10 +137,16 @@ export const PerformerSongDrawer: React.FC<PerformerSongDrawerProps> = ({
                     words may be wrong.
                   </p>
                 )}
-                <LyricsPreview
-                  plainLyrics={song.plainLyrics}
-                  syncedLyrics={song.syncedLyrics}
-                />
+                {lyricsLoading ? (
+                  <p className="py-4 text-sm text-muted-foreground">
+                    Loading lyrics…
+                  </p>
+                ) : (
+                  <LyricsPreview
+                    plainLyrics={detail?.plainLyrics}
+                    syncedLyrics={detail?.syncedLyrics}
+                  />
+                )}
               </div>
             )}
           </div>

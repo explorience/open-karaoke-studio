@@ -38,7 +38,6 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
     RequesterContext,
-    get_current_user,
     get_db,
     require_admin,
     require_host_or_session_member,
@@ -63,6 +62,7 @@ from app.repositories.song_repository import SongRepository
 from app.schemas.song import (
     ArtistInfo,
     ArtistSearchResponse,
+    ArtistSongsResponse,
     BulkDeleteGhostsRequest,
     BulkDeleteOrphansRequest,
     FingerprintApplyRequest,
@@ -70,12 +70,14 @@ from app.schemas.song import (
     MetadataAuditResponse,
     MetadataIssue,
     PaginationInfo,
+    ShowSongsResponse,
     SongCreateRequest,
     SongFromUploadResponse,
     SongReplaceYouTubeRequest,
     SongReprocessRequest,
     SongResponse,
     SongSearchResponse,
+    SongSummary,
     SongUpdateRequest,
 )
 from app.schemas.youtube import SongFromYouTubeRequest, SongFromYouTubeResponse
@@ -118,7 +120,7 @@ router = APIRouter(prefix="/api/songs", tags=["songs"])
 
 @router.get(
     "",
-    response_model=List[SongResponse],
+    response_model=List[SongSummary],
     dependencies=[Depends(require_host_or_session_member)],
 )
 def get_songs(
@@ -152,7 +154,7 @@ def get_songs(
             songbook_only=True,
         )
 
-        response_data = [song.to_dict() for song in songs]
+        response_data = [song.to_summary_dict() for song in songs]
         logger.debug("Returning %d songs.", len(response_data))
         return response_data
 
@@ -259,7 +261,7 @@ def search_songs(
                     ArtistInfo(
                         artist=display_name or name,
                         songCount=count,
-                        songs=[song.to_dict() for song in songs],
+                        songs=[song.to_summary_dict() for song in songs],
                     )
                 )
 
@@ -292,7 +294,7 @@ def search_songs(
             songs = base_query.offset(offset).limit(limit).all()
 
             return SongSearchResponse(
-                songs=[song.to_dict() for song in songs],
+                songs=[song.to_summary_dict() for song in songs],
                 pagination=PaginationInfo(
                     total=total_count,
                     limit=limit,
@@ -449,7 +451,9 @@ def get_shows(
 
 
 @router.get(
-    "/by-artist/{artist_id}", dependencies=[Depends(require_host_or_session_member)]
+    "/by-artist/{artist_id}",
+    response_model=ArtistSongsResponse,
+    dependencies=[Depends(require_host_or_session_member)],
 )
 def get_songs_by_artist(
     artist_id: int,
@@ -505,7 +509,7 @@ def get_songs_by_artist(
         rows = base_query.offset(offset).limit(limit).all()
 
         return {
-            "songs": [{**song.to_dict(), "role": role} for song, role in rows],
+            "songs": [{**song.to_summary_dict(), "role": role} for song, role in rows],
             "artist": {
                 "id": artist.id,
                 "name": artist.display_name or artist.name,
@@ -530,7 +534,9 @@ def get_songs_by_artist(
 
 
 @router.get(
-    "/by-show/{show_name}", dependencies=[Depends(require_host_or_session_member)]
+    "/by-show/{show_name}",
+    response_model=ShowSongsResponse,
+    dependencies=[Depends(require_host_or_session_member)],
 )
 def get_songs_by_show(
     show_name: str,
@@ -576,7 +582,7 @@ def get_songs_by_show(
         songs = base_query.offset(offset).limit(limit).all()
 
         return {
-            "songs": [song.to_dict() for song in songs],
+            "songs": [song.to_summary_dict() for song in songs],
             "show": show_name,
             "pagination": {
                 "total": total_count,
@@ -596,7 +602,7 @@ def get_songs_by_show(
         )
 
 
-@router.get("/by-fingerprint-status", response_model=List[SongResponse])
+@router.get("/by-fingerprint-status", response_model=List[SongSummary])
 def get_songs_by_fingerprint_status(
     status: str = Query(..., description="acoustid_fingerprint_status value"),
     limit: int = Query(500, ge=1, le=2000),
@@ -623,7 +629,7 @@ def get_songs_by_fingerprint_status(
         limit=limit,
         offset=offset,
     )
-    return [song.to_dict() for song in songs]
+    return [song.to_summary_dict() for song in songs]
 
 
 @router.get("/library-audit")

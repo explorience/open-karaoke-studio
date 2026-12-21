@@ -20,7 +20,7 @@ from app.repositories.batch_run_repository import (
     BatchRunRepository,
 )
 from app.repositories.song_repository import SongRepository
-from app.schemas.song import SongResponse
+from app.schemas.song import SongSummary
 from app.services.admin_overview import build_overview
 from app.services.batch_jobs import (
     JOBS,
@@ -321,7 +321,7 @@ def worker_status(current_user: User = Depends(require_admin)):
     return {"brokerReachable": True, "workers": workers, "queues": queues}
 
 
-@router.get("/songs/failed", response_model=List[SongResponse])
+@router.get("/songs/failed", response_model=List[SongSummary])
 def list_failed_songs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -329,7 +329,7 @@ def list_failed_songs(
     """Songs whose download or processing failed, most recent first, with
     the reason (`errorMessage`) and when (`failedAt`). The songbook hides
     them."""
-    return [song.to_dict() for song in SongRepository(db).fetch_failed()]
+    return [song.to_summary_dict() for song in SongRepository(db).fetch_failed()]
 
 
 # ---------------------------------------------------------------------------

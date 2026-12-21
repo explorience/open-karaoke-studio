@@ -8,6 +8,7 @@ export interface SongArtist {
   creditedAs?: string | null;
 }
 
+/** A song as lists send it: everything but the lyrics text. */
 export interface Song {
   id: string;
   title: string;
@@ -35,10 +36,8 @@ export interface Song {
   lyricsHandPicked?: boolean; // A person saved the lyrics; automatic runs only time them
   lyricsFromTranscript?: boolean; // The lyrics are an AI transcript of the recording; some words may be wrong
 
-  // Lyrics
-  plainLyrics?: string;
-  syncedLyrics?: string;
-  wordSyncedLyrics?: string | null;
+  /** The best kind of lyrics the song has; the text itself is on SongDetail. */
+  lyricsType?: LyricsType | null;
 
   explicit?: boolean | null; // From the album lookup; null when it couldn't tell
   albumHandSet?: boolean; // A person set the album name; automatic lookups skip it
@@ -83,6 +82,15 @@ export interface Song {
   status: SongStatus;
   errorMessage?: string; // Failure reason when status="error"
   failedAt?: string | null; // When it last failed (UTC, no zone marker)
+}
+
+export type LyricsType = "word-synced" | "synced" | "plain";
+
+/** One song in full, from `GET /api/songs/{id}`. */
+export interface SongDetail extends Song {
+  plainLyrics?: string;
+  syncedLyrics?: string;
+  wordSyncedLyrics?: string | null;
 }
 
 export interface SongProcessingRequest {

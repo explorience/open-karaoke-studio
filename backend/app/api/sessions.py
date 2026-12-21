@@ -30,7 +30,7 @@ from app.api.dependencies import (
 )
 from app.db.models import KaraokeSession, SessionDevice, SessionPerformer, User
 from app.limiter import limiter
-from app.schemas import SongResponse
+from app.schemas.song import SongSummary
 from app.services import turn_service
 from app.services.demo_service import DEMO_SESSION_ENDED_DETAIL, is_demo_session
 from app.services.roster_service import (
@@ -179,7 +179,7 @@ class PerformerResponse(BaseModel):
 class SungSongResponse(BaseModel):
     """One song from a performer's history, with how often and when last."""
 
-    song: SongResponse
+    song: SongSummary
     times_sung: int
     last_sung_at: str
 
@@ -812,7 +812,7 @@ def join_session_by_code(
         db.query(SessionDevice)
         .filter(
             SessionDevice.session_id == session.session_id,
-            SessionDevice.is_active == True,
+            SessionDevice.is_active.is_(True),
         )
         .all()
     )
@@ -878,7 +878,7 @@ def join_session_by_id(
         db.query(KaraokeSession)
         .filter(
             KaraokeSession.session_id == session_id,
-            KaraokeSession.is_active == True,
+            KaraokeSession.is_active.is_(True),
         )
         .first()
     )
@@ -898,7 +898,7 @@ def join_session_by_id(
         .filter(
             SessionDevice.session_id == session.session_id,
             SessionDevice.device_id == client_host,
-            SessionDevice.is_active == True,
+            SessionDevice.is_active.is_(True),
         )
         .first()
     )
@@ -931,7 +931,7 @@ def join_session_by_id(
         db.query(SessionDevice)
         .filter(
             SessionDevice.session_id == session.session_id,
-            SessionDevice.is_active == True,
+            SessionDevice.is_active.is_(True),
         )
         .all()
     )
@@ -989,7 +989,7 @@ def get_session_info(
         db.query(KaraokeSession)
         .filter(
             KaraokeSession.session_id == session_id,
-            KaraokeSession.is_active == True,
+            KaraokeSession.is_active.is_(True),
         )
         .first()
     )
@@ -1013,7 +1013,7 @@ def get_session_info(
         db.query(SessionDevice)
         .filter(
             SessionDevice.session_id == session.session_id,
-            SessionDevice.is_active == True,
+            SessionDevice.is_active.is_(True),
         )
         .all()
     )
@@ -1236,7 +1236,7 @@ def get_performer_history(
 
     return [
         SungSongResponse(
-            song=SongResponse.model_validate(sung.song.to_dict()),
+            song=SongSummary.model_validate(sung.song.to_summary_dict()),
             times_sung=sung.times_sung,
             # Stored as naive UTC; say so, or a browser reads it as local time.
             last_sung_at=sung.last_sung_at.replace(tzinfo=timezone.utc).isoformat(),
