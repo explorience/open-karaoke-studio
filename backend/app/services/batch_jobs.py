@@ -360,6 +360,9 @@ def select_ids(session: Session, kind: str, mode: str) -> list[Any]:
     if kind == "long_lyric_lines":
         return _long_lyric_line_ids(session)
     query = job.rows(session, mode)
+    # By id (after any order the job asks for): PostgreSQL promises none, and a
+    # run should go through the library the same way each time.
+    query = query.order_by(query.column_descriptions[0]["expr"])
     return [row[0] for row in query.all()]
 
 

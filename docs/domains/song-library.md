@@ -712,7 +712,7 @@ Failed songs, background jobs and the overview are the admin dashboard's own pag
 - **Deleting an artist likely fails on Postgres.** `songs.artist_id`, `albums.artist_id` and
   `song_artists.artist_id` reference `artists.id` with no `ondelete`, and
   `ArtistRepository.delete_with_cascade` leaves albums and shared songs pointing at the deleted
-  artist. The tests run on SQLite without foreign keys enforced, so they don't catch it.
+  artist.
 - **Deleting an artist deletes their songs.** `DELETE /api/artists/{id}` removes every song where
   they're the only credit, plus songs whose `artist_id` points at them with no other credit. This
   is intended ("remove this artist"), but there's no undo.

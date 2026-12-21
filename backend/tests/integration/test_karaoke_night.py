@@ -640,7 +640,10 @@ class Night:
 
     def song_starts(self) -> None:
         """Stems decoded, countdown done, music playing."""
-        self.stage_says({"type": "song_ready", "songId": "x", "duration": SONG_LENGTH})
+        song_id = self.queue["current"]["songId"]
+        self.stage_says(
+            {"type": "song_ready", "songId": song_id, "duration": SONG_LENGTH}
+        )
         self.model.song_ready()
         self.stage_says({"type": "playback_play"})
         self.model.press_play()

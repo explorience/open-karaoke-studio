@@ -8,6 +8,8 @@ mid-song, and append mode being unaffected by any of it.
 
 from datetime import timedelta
 
+import pytest
+
 from app.db.models import (
     DbSong,
     KaraokeQueueItem,
@@ -27,6 +29,8 @@ from app.services.turn_service import (
     serialize_turn,
 )
 from app.utils.clock import utc_now
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 HOST_USER_ID = 1
 

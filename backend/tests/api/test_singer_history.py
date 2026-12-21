@@ -5,6 +5,7 @@ matched by name across every night.
 
 from datetime import timedelta
 
+import pytest
 from tests.api.conftest import _get_mock_requester
 
 from app.api.dependencies import RequesterContext, require_host_or_session_member
@@ -17,6 +18,8 @@ from app.db.models import (
 )
 from app.services.roster_service import resolve_or_create_performer
 from app.utils.clock import utc_now
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 HOST_USER_ID = 1
 

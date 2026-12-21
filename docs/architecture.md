@@ -68,7 +68,7 @@ Reference pages sit beside them: the [API reference](api-reference.md), the
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui, TanStack Query (server state), Zustand (client state), React Router |
 | Backend | FastAPI on Uvicorn, SQLAlchemy 2.0, Alembic, Pydantic, slowapi (rate limits) |
 | Background work | Celery with a Redis broker |
-| Database | PostgreSQL (`DATABASE_URL` is required; the backend tests use a throwaway SQLite file) |
+| Database | PostgreSQL (`DATABASE_URL` is required; the backend tests run on a throwaway PostgreSQL database) |
 | Audio | yt-dlp, Demucs and Roformer models (audio-separator) for separation, ffmpeg `loudnorm` for loudness, librosa for vocal range |
 | Lyrics | WhisperX / faster-whisper for alignment and transcription |
 | Deployment | Docker Compose: `postgres`, `redis`, `api`, `celery`, and `frontend` (nginx serving the build and proxying `/api`) |

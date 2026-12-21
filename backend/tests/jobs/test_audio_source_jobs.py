@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.db.models import KaraokeQueueItem, KaraokeSession
+from app.db.models import KaraokeQueueItem, KaraokeSession, User
 from app.jobs.audio_source_tasks import (
     STAGING_DIR_NAME,
     song_is_in_a_queue,
@@ -73,6 +73,8 @@ def pipeline():
 
 
 def _queue_song(db, song_id, *, is_active=True):
+    db.add(User(id=1, username="host", is_host=True))
+    db.commit()
     db.add(
         KaraokeSession(
             session_id="AAAA",

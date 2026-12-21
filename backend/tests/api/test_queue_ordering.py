@@ -9,6 +9,8 @@ tests pin that walk; the pointer's movement is covered in test_turn.py.
 
 from datetime import timedelta
 
+import pytest
+
 from app.db.models import (
     DbSong,
     KaraokeQueueItem,
@@ -18,6 +20,8 @@ from app.db.models import (
 from app.services.queue_ordering import get_ordered_queue_items
 from app.services.roster_service import resolve_or_create_performer
 from app.utils.clock import utc_now
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 HOST_USER_ID = 1
 

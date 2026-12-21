@@ -5,9 +5,13 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from app.api.dependencies import RequesterContext, require_host_or_session_member
 from app.db.database import SessionLocal
 from app.db.models import DbSong
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 
 class TestLyricsSearch:

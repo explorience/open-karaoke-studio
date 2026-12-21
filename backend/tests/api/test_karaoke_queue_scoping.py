@@ -7,6 +7,7 @@ may mutate a session's queue (require_session_owner).
 from datetime import timedelta
 from unittest.mock import MagicMock
 
+import pytest
 from tests.api.conftest import _get_mock_requester
 
 from app.api.dependencies import (
@@ -16,6 +17,8 @@ from app.api.dependencies import (
 )
 from app.db.models import DbSong, KaraokeQueueItem, KaraokeSession
 from app.utils.clock import utc_now
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 HOST_A_USER_ID = 1
 HOST_B_USER_ID = 2

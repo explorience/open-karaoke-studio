@@ -5,11 +5,15 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from app.api.dependencies import RequesterContext, require_host_or_session_member
 from app.db.database import SessionLocal
 from app.db.models import DbSong, LyricsOption, LyricsOptionPick
 from app.services.lyrics_analysis import parse_lrc_lines
 from app.services.lyrics_retiming import lyrics_words_key
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 LRC_A = "[00:01.00]hello world\n[00:03.00]second line"
 LRC_B = "[00:01.50]hello there\n[00:03.50]other line"

@@ -90,6 +90,9 @@ def test_setup():
         setup_session.refresh(song)
         return song
 
+    # The row behind the mock user, first so that it takes id 1.
+    assert user_factory("testuser").id == _make_mock_user().id
+
     try:
         with TestClient(app) as client:
             yield client, session_factory, song_factory, user_factory
@@ -104,8 +107,8 @@ def test_websocket_queue_update_is_session_specific(test_setup):
     """
     client, session_factory, song_factory, _ = test_setup
 
-    session_id_1 = f"session_{uuid.uuid4()}"
-    session_id_2 = f"session_{uuid.uuid4()}"
+    session_id_1 = uuid.uuid4().hex[:4].upper()
+    session_id_2 = uuid.uuid4().hex[:4].upper()
     host_device_id_1 = f"host_{uuid.uuid4()}"
     host_device_id_2 = f"host_{uuid.uuid4()}"
 
@@ -163,7 +166,7 @@ def test_queue_rest_state_exposes_current_and_upcoming(test_setup):
     """Verify REST queue endpoint returns explicit current/upcoming state."""
     client, session_factory, song_factory, _ = test_setup
 
-    session_id = f"session_{uuid.uuid4()}"
+    session_id = uuid.uuid4().hex[:4].upper()
     host_device_id = f"host_{uuid.uuid4()}"
     session_factory(session_id, host_device_id)
 
@@ -226,7 +229,7 @@ def test_queue_rest_state_exposes_current_and_upcoming(test_setup):
 def test_websocket_queue_is_the_rest_queue(test_setup):
     """Both paths send build_queue_state, so the TV sees one queue."""
     client, session_factory, song_factory, _ = test_setup
-    session_id = f"session_{uuid.uuid4()}"
+    session_id = uuid.uuid4().hex[:4].upper()
     host_device_id = f"host_{uuid.uuid4()}"
     session_factory(session_id, host_device_id)
     song = song_factory()
@@ -251,7 +254,7 @@ def test_a_queue_that_fails_to_build_sends_nothing(test_setup):
     queue to the whole room, blanking the TV and every phone. Now clients keep
     the last good queue."""
     client, session_factory, _, _ = test_setup
-    session_id = f"session_{uuid.uuid4()}"
+    session_id = uuid.uuid4().hex[:4].upper()
     host_device_id = f"host_{uuid.uuid4()}"
     session_factory(session_id, host_device_id)
 
@@ -270,7 +273,7 @@ def test_playback_state_persists_across_websocket_reconnect(test_setup):
     """Verify persisted playback state is restored when reconnecting to unified session websocket."""
     client, session_factory, song_factory, user_factory = test_setup
 
-    session_id = f"session_{uuid.uuid4()}"
+    session_id = uuid.uuid4().hex[:4].upper()
     host_device_id = f"host_{uuid.uuid4()}"
     host = user_factory("reconnect-host")
     session_factory(session_id, host_device_id, host_user_id=host.id)
@@ -325,7 +328,7 @@ def test_performance_control_cannot_write_playback_state(test_setup):
     """An unprivileged connection may change mix controls but not playback state."""
     client, session_factory, _song_factory, user_factory = test_setup
 
-    session_id = f"session_{uuid.uuid4()}"
+    session_id = uuid.uuid4().hex[:4].upper()
     host_device_id = f"host_{uuid.uuid4()}"
     host = user_factory("controls-host")
     session_factory(session_id, host_device_id, host_user_id=host.id)
@@ -375,7 +378,7 @@ def test_ending_a_session_closes_its_room_and_cancels_the_grace_timer(test_setup
     from app.ws.session_specific import session_termination_tasks
 
     client, session_factory, _, _ = test_setup
-    session_id = f"session_{uuid.uuid4()}"
+    session_id = uuid.uuid4().hex[:4].upper()
     host_device_id = f"host_{uuid.uuid4()}"
     session_factory(session_id, host_device_id, host_user_id=1)
     pending = MagicMock()
