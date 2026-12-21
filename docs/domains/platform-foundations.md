@@ -445,6 +445,7 @@ flowchart LR
 
 **[useApi.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/hooks/api/useApi.ts)** is the real client:
 
+- Response types come from the backend's models ([API types](../contributing.md#api-types)).
 - URLs are relative to `/api/`. Vite proxies `/api` to the backend in dev.
 - `getAuthHeaders()` adds the bearer token and, when this browser is in a session, the
   `X-Session-ID`/`X-Device-ID` pair. Sending both is fine: the backend prefers the JWT.

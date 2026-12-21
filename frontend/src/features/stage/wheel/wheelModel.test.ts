@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { makeCredit, makeSong } from "@/test/factories";
 import type { Artist } from "@/hooks/api/useArtists";
 import {
   COLUMN_LEGEND,
@@ -36,6 +37,8 @@ const artist = (name: string, firstLetter: string, id = 0): Artist => ({
   ownCount: 1,
   featuredCount: 0,
   firstLetter,
+  youtubeMusicArtistId: null,
+  listed: true,
 });
 
 const letter = (l: string) => LETTERS.indexOf(l as (typeof LETTERS)[number]);
@@ -164,28 +167,32 @@ describe("artwork", () => {
 
   it("leads the hero with the stored still, then YouTube, then the cover", () => {
     expect(
-      songHeroSources({
-        id: "s1",
-        thumbnail: "thumbnail.webp",
-        videoId: "abc",
-        albumCoverUrl: "/api/albums/4/cover",
-      }),
+      songHeroSources(
+        makeSong({
+          id: "s1",
+          thumbnail: "thumbnail.webp",
+          videoId: "abc",
+          albumCoverUrl: "/api/albums/4/cover",
+        }),
+      ),
     ).toEqual([
       "/api/songs/s1/thumbnail",
       "https://img.youtube.com/vi/abc/hqdefault.jpg",
       "/api/albums/4/cover",
     ]);
-    expect(songHeroSources({ id: "s2" })).toEqual([]);
+    expect(songHeroSources(makeSong({ id: "s2" }))).toEqual([]);
   });
 
   it("leads the cover with the album cover, then the middle of the stills", () => {
     expect(
-      songCoverSources({
-        id: "s1",
-        thumbnail: "thumbnail.webp",
-        videoId: "abc",
-        albumCoverUrl: "/api/albums/4/cover",
-      }),
+      songCoverSources(
+        makeSong({
+          id: "s1",
+          thumbnail: "thumbnail.webp",
+          videoId: "abc",
+          albumCoverUrl: "/api/albums/4/cover",
+        }),
+      ),
     ).toEqual([
       "/api/albums/4/cover",
       { url: "/api/songs/s1/thumbnail", videoMiddle: true },
@@ -194,14 +201,14 @@ describe("artwork", () => {
         videoMiddle: true,
       },
     ]);
-    expect(songCoverSources({ id: "s2" })).toEqual([]);
+    expect(songCoverSources(makeSong({ id: "s2" }))).toEqual([]);
   });
 
   it("treats only a checked album track upload's still as the cover", () => {
-    expect(stillIsCover({ videoIsAlbumArt: true })).toBe(true);
-    expect(stillIsCover({ videoIsAlbumArt: false })).toBe(false);
-    expect(stillIsCover({ videoIsAlbumArt: null })).toBe(false);
-    expect(stillIsCover({})).toBe(false);
+    expect(stillIsCover(makeSong({ videoIsAlbumArt: true }))).toBe(true);
+    expect(stillIsCover(makeSong({ videoIsAlbumArt: false }))).toBe(false);
+    expect(stillIsCover(makeSong({ videoIsAlbumArt: null }))).toBe(false);
+    expect(stillIsCover(makeSong())).toBe(false);
   });
 
   it("drops a leading article from the tile letter", () => {
@@ -214,47 +221,53 @@ describe("artwork", () => {
 
   it("adds featured artists the artist string doesn't already name", () => {
     const artists = [
-      { id: 1, name: "Mark Ronson", role: "primary" as const },
-      { id: 2, name: "Bruno Mars", role: "featured" as const },
+      makeCredit(1, "Mark Ronson", "primary"),
+      makeCredit(2, "Bruno Mars", "featured"),
     ];
-    expect(songByline({ artist: "Mark Ronson", artists })).toBe(
+    expect(songByline(makeSong({ artist: "Mark Ronson", artists }))).toBe(
       "Mark Ronson feat. Bruno Mars",
     );
-    expect(songByline({ artist: "Mark Ronson ft. Bruno Mars", artists })).toBe(
-      "Mark Ronson ft. Bruno Mars",
-    );
+    expect(
+      songByline(makeSong({ artist: "Mark Ronson ft. Bruno Mars", artists })),
+    ).toBe("Mark Ronson ft. Bruno Mars");
   });
 
   it("names the best lyrics a song has", () => {
-    expect(lyricsKind({ lyricsType: "word-synced" })).toBe("word-synced");
-    expect(lyricsKind({ lyricsType: null })).toBe("none");
-    expect(lyricsKind({})).toBe("none");
+    expect(lyricsKind(makeSong({ lyricsType: "word-synced" }))).toBe(
+      "word-synced",
+    );
+    expect(lyricsKind(makeSong({ lyricsType: null }))).toBe("none");
+    expect(lyricsKind(makeSong())).toBe("none");
   });
 
   it("leaves out facts that are only half known", () => {
-    expect(vocalRange({ vocalRangeLow: "G3", vocalRangeHigh: "D4" })).toBe(
-      "G3–D4",
+    expect(
+      vocalRange(makeSong({ vocalRangeLow: "G3", vocalRangeHigh: "D4" })),
+    ).toBe("G3–D4");
+    expect(vocalRange(makeSong({ vocalRangeLow: "G3" }))).toBeNull();
+    expect(songYear(makeSong({ year: 1977 }))).toBe(1977);
+    expect(songYear(makeSong({ releaseDate: "1977-02-04T08:00:00Z" }))).toBe(
+      1977,
     );
-    expect(vocalRange({ vocalRangeLow: "G3" })).toBeNull();
-    expect(songYear({ year: 1977 })).toBe(1977);
-    expect(songYear({ releaseDate: "1977-02-04T08:00:00Z" })).toBe(1977);
-    expect(songYear({ releaseDate: "unknown" })).toBeNull();
-    expect(songYear({})).toBeNull();
+    expect(songYear(makeSong({ releaseDate: "unknown" }))).toBeNull();
+    expect(songYear(makeSong())).toBeNull();
   });
 });
 
 describe("primaryArtists", () => {
   it("names the primary credits, falling back to the artist text", () => {
     expect(
-      primaryArtists({
-        artist: "Rihanna feat. JAY-Z",
-        artists: [
-          { id: 1, name: "Rihanna", role: "primary" },
-          { id: 2, name: "JAY-Z", role: "featured" },
-        ],
-      }),
+      primaryArtists(
+        makeSong({
+          artist: "Rihanna feat. JAY-Z",
+          artists: [
+            makeCredit(1, "Rihanna", "primary"),
+            makeCredit(2, "JAY-Z", "featured"),
+          ],
+        }),
+      ),
     ).toBe("Rihanna");
-    expect(primaryArtists({ artist: "Queen" })).toBe("Queen");
+    expect(primaryArtists(makeSong({ artist: "Queen" }))).toBe("Queen");
   });
 });
 

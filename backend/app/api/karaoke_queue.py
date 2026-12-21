@@ -40,6 +40,8 @@ from app.db.models import (
     User,
 )
 from app.jobs.song_updates import update_queued_song
+from app.schemas.base import ApiModel
+from app.schemas.common import SuccessResponse
 from app.schemas.queue import QueueItemResponse, QueueStateResponse
 from app.services.performance_history_service import record_replaced
 from app.services.queue_state import (
@@ -80,7 +82,7 @@ class QueueReorderRequest(BaseModel):
     queue: List[dict] = Field(..., description="List of {id, position} objects")
 
 
-class QueuePlayResponse(BaseModel):
+class QueuePlayResponse(ApiModel):
     """Response model for playing a queue item"""
 
     id: str
@@ -304,7 +306,7 @@ def add_to_queue(
     )
 
 
-@router.delete("/{item_id}")
+@router.delete("/{item_id}", response_model=SuccessResponse)
 def remove_from_queue(
     item_id: int,
     session_code: str = Depends(get_session_code),
@@ -359,7 +361,7 @@ def remove_from_queue(
     return {"success": True}
 
 
-@router.put("/reorder")
+@router.put("/reorder", response_model=SuccessResponse)
 def reorder_queue(
     reorder_data: QueueReorderRequest,
     session_code: str = Depends(get_session_code),
@@ -542,7 +544,7 @@ def play_queue_item(
     )
 
 
-@router.post("/skip")
+@router.post("/skip", response_model=SuccessResponse)
 def skip_current_song(
     session_code: str = Depends(get_session_code),
     db: Session = Depends(get_db),

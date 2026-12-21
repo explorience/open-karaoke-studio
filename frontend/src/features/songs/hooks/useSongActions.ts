@@ -73,7 +73,7 @@ export const useSongActions = (
       });
 
       // Step 2: Immediately play it from queue (moves to position 0)
-      await playFromQueueMutation.mutateAsync(String(queueResponse.id));
+      await playFromQueueMutation.mutateAsync(queueResponse.id);
 
       // Step 3: Invalidate queue cache to ensure Stage.tsx gets the updated queue
       // This is critical to avoid a race condition where the stale cache causes

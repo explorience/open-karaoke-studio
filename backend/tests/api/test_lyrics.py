@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from tests.factories import alignment_queued
 
 from app.api.dependencies import RequesterContext, require_host_or_session_member
 from app.db.database import SessionLocal
@@ -191,7 +192,7 @@ class TestManualAlignmentSelection:
             return_value=vocals_path,
         ), patch(
             "app.api.lyrics.enqueue_song_alignment",
-            return_value={"status": "pending", "dispatched": True},
+            return_value=alignment_queued(),
         ) as mock_enqueue:
             response = client.post(f"/api/lyrics/songs/{song_id}/align")
 
@@ -209,7 +210,7 @@ class TestManualAlignmentSelection:
             return_value=vocals_path,
         ), patch(
             "app.api.lyrics.enqueue_song_alignment",
-            return_value={"status": "pending", "dispatched": True},
+            return_value=alignment_queued(),
         ) as mock_enqueue:
             response = client.post(f"/api/lyrics/songs/{song_id}/align?source=synced")
 
@@ -422,7 +423,7 @@ def _song_with_lyrics(
 @contextmanager
 def _vocals_ready():
     with patch("app.api.lyrics.FileService") as mock_files, patch(
-        "app.api.lyrics.enqueue_song_alignment", return_value={"dispatched": True}
+        "app.api.lyrics.enqueue_song_alignment", return_value=alignment_queued()
     ) as mock_enqueue:
         mock_files.return_value.get_vocals_path.return_value.exists.return_value = True
         yield mock_enqueue
@@ -564,7 +565,9 @@ def test_report_was_wrong_puts_the_reported_lyrics_back(client):
     db.commit()
     db.close()
 
-    with patch("app.api.lyrics.realign_hand_picked_lyrics") as mock_realign:
+    with patch(
+        "app.api.lyrics.realign_hand_picked_lyrics", return_value=alignment_queued()
+    ) as mock_realign:
         resp = client.post(f"/api/lyrics/reports/{report_id}/undo")
 
     assert resp.status_code == 200

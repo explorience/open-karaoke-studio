@@ -11,6 +11,12 @@ The application uses **exactly two WebSocket endpoints** for all real-time commu
 | `/ws/jobs` | Global job status updates | `backend/app/ws/jobs.py` | `frontend/src/services/jobsWebSocketService.ts` |
 | `/ws/session/{session_id}` | Session-scoped karaoke operations | `backend/app/ws/session_specific.py` | `frontend/src/services/sessionWebSocketService.ts` |
 
+Every message is a Pydantic model in
+[`backend/app/schemas/ws.py`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/schemas/ws.py): the
+server builds and parses those, and the frontend's types are generated from them
+([how](contributing.md#api-types)). `PerformanceState`, `PerformerPresence` and the other payloads
+named below are defined there too, with a comment on each field that needs one.
+
 ---
 
 ## Connection Flow
@@ -30,7 +36,7 @@ The application uses **exactly two WebSocket endpoints** for all real-time commu
 
 Every session's members share this feed, so it carries nothing that identifies a session: no
 join codes and no user ids. A job says which session added it with an opaque `owner_tag`, and the
-snapshot lists only jobs tied to a song (see [JobData](#jobdata-interface)).
+snapshot lists only jobs tied to a song (see [JobData](#jobdata)).
 
 The frontend client opens the socket once the browser holds an account or a session, and
 reconnects whenever those change. After a `1008` it waits for new credentials instead of retrying.
@@ -72,6 +78,7 @@ reconnects whenever those change. After a `1008` it waits for new credentials in
 | `auth_failed` | The opening `authenticate` was refused; a `1008` close follows | `{ reason: "not_authenticated" }` |
 | `connected` | Connection established | `{ status: "connected" }` |
 | `subscribed` | Subscription confirmed | `{ status: "subscribed to job updates" }` |
+| `unsubscribed` | Unsubscribed | `{ status: "unsubscribed from job updates" }` |
 | `jobs_list` | Initial/current jobs snapshot | `{ jobs: JobData[] }` |
 | `job_created` | New job added to queue | `{ job: JobData }` |
 | `job_updated` | Job progress update | `{ job: JobData }` |
@@ -89,28 +96,9 @@ reconnects whenever those change. After a `1008` it waits for new credentials in
 | `unsubscribe_from_jobs` | Unsubscribe | none |
 | `request_jobs_list` | Request current jobs | none |
 
-#### JobData Interface
+#### JobData
 
-```typescript
-interface JobData {
-  id: string;
-  filename: string;
-  status: string;            // "pending", "downloading", "processing", "finalizing", "completed", "failed", "cancelled"
-  step: "download" | "separate" | "align" | null;  // Pipeline step; while pending, the step it waits for
-  progress: number;          // 0-100 percentage
-  status_message?: string;   // Detail line, e.g. "Separating: Model 1/2"
-  task_id?: string;          // Celery task ID
-  song_id?: string;
-  title?: string;
-  artist?: string;
-  created_at?: string;       // ISO timestamp
-  started_at?: string;       // ISO timestamp
-  completed_at?: string;     // ISO timestamp
-  error?: string;            // Error message if failed
-  engine_type?: string;      // Separation engine, or "lyrics_alignment"
-  owner_tag: string | null;  // Opaque tag of the session that added it
-}
-```
+`JobData` is defined in [`schemas/job.py`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/schemas/job.py).
 
 - **`step`** is separate from `status`: `status` says whether the job is waiting, running or done,
   and `step` says which part of the pipeline it's on. Lyrics alignment runs as its own job, so its
@@ -132,7 +120,7 @@ interface JobData {
 |------|-------------|---------|
 | `session_connected` | This connection was admitted (`device_id` is the per-socket id, not the member credential) | `{ session_id, device_id, is_session_owner, performance_state, presence: PerformerPresence[] }` |
 | `auth_failed` | Opening `authenticate` rejected (`not_a_member`, then close 1008) or its token was bad (non-fatal) | `{ reason: string }` |
-| `session_error` | Session error occurred | `{ error: string }` |
+| `permission_denied` | A message was refused: host-only, or malformed. `action` is its type | `{ action: string, reason: string }` |
 | `session_ended` | Session terminated | `{ reason: string }` |
 
 ##### Performance Control Events
@@ -146,8 +134,9 @@ interface JobData {
 
 | Type | Description | Payload |
 |------|-------------|---------|
-| `playback_play` | Song started playing | none |
-| `playback_pause` | Song paused | none |
+| `playback_play` | Song started playing | `{ state: PerformanceState }` |
+| `playback_pause` | Song paused | `{ state: PerformanceState }` |
+| `reset_player_state` | Playback was reset | `{ state: PerformanceState }` |
 | `playback_restart` | The host asked for the song from the start; the stage does it | none |
 | `song_loaded` | Song loaded, ready to play | `{ state: PerformanceState }` |
 | `song_ready` | Song fully ready | `{ state: PerformanceState }` |
@@ -159,7 +148,7 @@ interface JobData {
 |------|-------------|---------|
 | `queue_joined` | Joined queue room | `{ room: string }` |
 | `queue_updated` | Queue state changed. Also the reply to `request_queue_update` | `{ current, upcoming, items, turn }`, the same payload as `GET /api/karaoke-queue` |
-| `pending_queue_updated` | Pending items changed | `{ pending: QueueItem[] }` |
+| `roster_updated` | Someone joined, left or came back; refetch the roster | `{ name: string }` |
 
 ##### Presence Events
 
@@ -176,13 +165,10 @@ interface JobData {
 | `lyrics_options_opened` | A device asked the TV to open the lyrics options panel; everyone but the sender gets it | `{ mode: "words" \| "timing" }` |
 | `lyrics_options_closed` | A device asked the TV to close the panel | none |
 
-##### UI Events (Broadcast to Session)
-
-| Type | Description | Payload |
-|------|-------------|---------|
-| `toggle_fullscreen` | Fullscreen toggle requested | none |
-
 #### Client → Server Messages
+
+A message that isn't a JSON object, or whose `type` the server doesn't know, is ignored. A known
+type with malformed fields gets `permission_denied`.
 
 ##### Connection & State
 
@@ -198,7 +184,7 @@ interface JobData {
 
 | Type | Description | Sender | Payload |
 |------|-------------|--------|---------|
-| `update_performance_control` | Change a mix/display control (`vocal_volume`, `backing_vocal_volume`, `instrumental_volume`, `headphones_volume`, `lyrics_size`, `lyrics_offset`); any other `control` gets `permission_denied` | All | `{ control: string, value: ControlValue }` |
+| `update_performance_control` | Change a mix/display control (`vocal_volume`, `backing_vocal_volume`, `instrumental_volume`, `headphones_volume`, `lyrics_size`, `lyrics_offset`); any other `control`, or a value of the wrong kind, gets `permission_denied` | All | `{ control: string, value: ControlValue }` |
 
 ##### Lyrics
 
@@ -219,57 +205,6 @@ interface JobData {
 | `song_loaded` | Song loaded | Host | `{ songId, duration, currentTime?, isPlaying? }` |
 | `song_ready` | Song ready to play | Host | `{ songId, duration, currentTime?, isPlaying?, isReady? }` |
 | `song_failed` | The song's audio didn't load. Gives the song's turn back; sends `queue_updated` if the turn moved | Host | `{ songId }` |
-
-##### Queue Management
-
-| Type | Description | Sender | Payload |
-|------|-------------|--------|---------|
-| `toggle_fullscreen` | Request fullscreen toggle | Performer | none |
-
-#### TypeScript Interfaces
-
-```typescript
-interface PerformanceState {
-  vocal_volume: number;           // 0-1
-  instrumental_volume: number;    // 0-1
-  backing_vocal_volume: number;   // 0-1
-  headphones_volume: number | null; // 0-1; null until the stage reports a headphones output
-  lyrics_size: "small" | "medium" | "large";
-  lyrics_offset: number;          // seconds
-  current_time: number;           // seconds
-  duration: number;               // seconds
-  is_playing: boolean;
-  current_song_id?: string | null;
-  is_ready?: boolean;
-}
-
-type ControlValue = number | string | boolean | null;
-
-interface QueueItem {
-  id: string;
-  songId: string;
-  singer: string;
-  performerId?: number | null;  // Roster seat the song belongs to
-  position: number;
-  addedAt?: string;  // ISO timestamp
-  song: {
-    id: string;
-    title: string;
-    artist: string;
-    album?: string;
-    duration?: number;
-    syncedLyrics?: string;
-    plainLyrics?: string;
-  };
-}
-
-interface PerformerPresence {
-  performerId: number;  // Roster seat; only seats with a linked phone appear
-  connected: boolean;   // At least one socket open
-  visible: boolean;     // Some socket's page is on screen
-  onControls: boolean;  // Some on-screen socket is on /controls
-}
-```
 
 ---
 
@@ -330,7 +265,6 @@ sequenceDiagram
 | `presence` | ✅ | ✅ |
 | `open_lyrics_options` | ✅ | ✅ |
 | `close_lyrics_options` | ✅ | ✅ |
-| `toggle_fullscreen` | ✅ | ✅ |
 
 ---
 
@@ -377,7 +311,7 @@ sequenceDiagram
 
 - **Logging**: Use `createLogger("websocket:...")` from `@/lib/logger`
 - **Cleanup**: WebSocket cleanup stored in module-private array, not global `window` object
-- **Type safety**: Full TypeScript interfaces for all message types
+- **Type safety**: `on(type, handler)` gives the handler that message's generated type
 
 ---
 

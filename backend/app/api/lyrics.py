@@ -5,11 +5,11 @@ FastAPI router for lyrics endpoints.
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, List, Literal, Optional, cast
+from typing import Any, List, Literal, Optional, Union, cast
 
 from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -36,8 +36,31 @@ from app.repositories.lyrics_feedback_repository import (
 from app.repositories.lyrics_line_fix_repository import LyricsLineFixRepository
 from app.repositories.lyrics_report_repository import LyricsReportRepository
 from app.repositories.song_repository import SongRepository
+from app.schemas.lyrics import (
+    AlignmentQueuedResponse,
+    AnalysisAppliedResponse,
+    BatchAlignStatusResponse,
+    LineFixSavedResponse,
+    LineFixUndoneResponse,
+    LostLineFixResponse,
+    LyricsFeedbackAnswerResponse,
+    LyricsLineFixResponse,
+    LyricsOptionResponse,
+    LyricsOptionUsedResponse,
+    LyricsRedoResponse,
+    LyricsReportedResponse,
+    LyricsReportResponse,
+    LyricsReportUndoneResponse,
+    LyricsSearchResult,
+    NoOtherLyricsOptionResponse,
+    OffsetAppliedResponse,
+    SongLyricsFeedbackResponse,
+    SongLyricsResponse,
+    SongLyricsStateResponse,
+    WordAlignmentResponse,
+)
 from app.services.file_service import FileService
-from app.services.lyrics_analysis import analyze_lyrics
+from app.services.lyrics_analysis import AnalysisResult, analyze_lyrics
 from app.services.lyrics_language import whisper_language_codes
 from app.services.lyrics_line_fix_service import (
     LineFixError,
@@ -46,7 +69,11 @@ from app.services.lyrics_line_fix_service import (
     undo_line_fix,
 )
 from app.services.lyrics_line_fixes import fixes_shown
-from app.services.lyrics_offset import analyze_global_offset, shift_lrc_timestamps
+from app.services.lyrics_offset import (
+    OffsetAnalysisResult,
+    analyze_global_offset,
+    shift_lrc_timestamps,
+)
 from app.services.lyrics_option_service import (
     OptionNotUsable,
     capture_current_option,
@@ -66,22 +93,6 @@ router = APIRouter(prefix="/api/lyrics", tags=["lyrics"])
 
 # Each alignment is a GPU job, and any account can ask for one.
 ALIGN_RATE_LIMIT = "10/minute"
-
-
-class LyricsResult(BaseModel):
-    """Individual lyrics result from LRCLIB."""
-
-    id: Optional[int] = None
-    name: Optional[str] = None
-    trackName: Optional[str] = None
-    artistName: Optional[str] = None
-    albumName: Optional[str] = None
-    duration: Optional[float] = None
-    instrumental: Optional[bool] = None
-    plainLyrics: Optional[str] = None
-    syncedLyrics: Optional[str] = None
-
-    model_config = ConfigDict(extra="allow")
 
 
 def _validate_alignment_source(source: Optional[str]) -> Optional[str]:
@@ -140,7 +151,7 @@ def list_lyrics_languages():
 
 @router.get(
     "/search",
-    response_model=List[dict],
+    response_model=List[LyricsSearchResult],
     dependencies=[Depends(require_host_or_session_member)],
 )
 @limiter.limit("20/minute")
@@ -181,7 +192,7 @@ def search_lyrics(
 
 @router.get(
     "/search-synced",
-    response_model=List[dict],
+    response_model=List[LyricsSearchResult],
     dependencies=[Depends(require_host_or_session_member)],
 )
 @limiter.limit("20/minute")
@@ -221,7 +232,7 @@ def search_lyrics_synced(
 
 @router.get(
     "/songs/{song_id}",
-    response_model=dict,
+    response_model=SongLyricsStateResponse,
     dependencies=[Depends(require_host_or_session_member)],
 )
 def get_song_lyrics(song_id: str, db: Session = Depends(get_db)):
@@ -236,7 +247,7 @@ def get_song_lyrics(song_id: str, db: Session = Depends(get_db)):
     }
 
 
-@router.post("/songs/{song_id}", response_model=dict, status_code=200)
+@router.post("/songs/{song_id}", response_model=SongLyricsResponse, status_code=200)
 def update_song_lyrics(
     song_id: str,
     type: str = Query(..., description="Lyrics type: 'plain' or 'synced'"),
@@ -306,7 +317,7 @@ def clear_song_lyrics(
 
 @router.get(
     "/songs/{song_id}/analyze",
-    response_model=dict,
+    response_model=AnalysisResult,
     dependencies=[Depends(require_host_or_session_member)],
 )
 def analyze_song_lyrics(
@@ -325,7 +336,11 @@ def analyze_song_lyrics(
     return analyze_lyrics(song.synced_lyrics, min_confidence=min_confidence)
 
 
-@router.post("/songs/{song_id}/analyze/apply", response_model=dict, status_code=200)
+@router.post(
+    "/songs/{song_id}/analyze/apply",
+    response_model=AnalysisAppliedResponse,
+    status_code=200,
+)
 def apply_analysis(
     song_id: str,
     min_confidence: float = Query(0.3, ge=0.0, le=1.0),
@@ -361,7 +376,7 @@ def apply_analysis(
 
 @router.get(
     "/songs/{song_id}/analyze/offset",
-    response_model=dict,
+    response_model=OffsetAnalysisResult,
     dependencies=[Depends(require_host_or_session_member)],
 )
 def analyze_song_offset(song_id: str, db: Session = Depends(get_db)):
@@ -385,7 +400,9 @@ def analyze_song_offset(song_id: str, db: Session = Depends(get_db)):
 
 
 @router.post(
-    "/songs/{song_id}/analyze/offset/apply", response_model=dict, status_code=200
+    "/songs/{song_id}/analyze/offset/apply",
+    response_model=OffsetAppliedResponse,
+    status_code=200,
 )
 def apply_offset_correction(
     song_id: str,
@@ -434,7 +451,8 @@ def apply_offset_correction(
 
 @router.get(
     "/songs/{song_id}/alignment",
-    response_model=dict,
+    response_model=WordAlignmentResponse,
+    response_model_exclude_unset=True,
     dependencies=[Depends(require_host_or_session_member)],
 )
 def get_song_alignment(song_id: str, db: Session = Depends(get_db)):
@@ -457,7 +475,9 @@ def get_song_alignment(song_id: str, db: Session = Depends(get_db)):
     return {"alignment": alignment}
 
 
-@router.post("/songs/{song_id}/align", response_model=dict, status_code=200)
+@router.post(
+    "/songs/{song_id}/align", response_model=AlignmentQueuedResponse, status_code=200
+)
 @limiter.limit(ALIGN_RATE_LIMIT)
 def align_song_lyrics(
     request: Request,
@@ -490,7 +510,9 @@ def align_song_lyrics(
     )
 
 
-@router.post("/songs/{song_id}/align-db", response_model=dict, status_code=200)
+@router.post(
+    "/songs/{song_id}/align-db", response_model=AlignmentQueuedResponse, status_code=200
+)
 @limiter.limit(ALIGN_RATE_LIMIT)
 def align_song_lyrics_from_database(
     request: Request,
@@ -579,7 +601,9 @@ def _report_to_dict(report) -> dict:
     }
 
 
-@router.post("/songs/{song_id}/reports", response_model=dict, status_code=200)
+@router.post(
+    "/songs/{song_id}/reports", response_model=LyricsReportedResponse, status_code=200
+)
 def report_song_lyrics(
     song_id: str,
     body: LyricsReportRequest,
@@ -652,7 +676,7 @@ def report_song_lyrics(
     return {"report": _report_to_dict(report), "alignment": alignment}
 
 
-@router.get("/reports", response_model=List[dict])
+@router.get("/reports", response_model=List[LyricsReportResponse])
 def list_lyrics_reports(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -663,7 +687,9 @@ def list_lyrics_reports(
     ]
 
 
-@router.post("/reports/{report_id}/resolve", response_model=dict, status_code=200)
+@router.post(
+    "/reports/{report_id}/resolve", response_model=LyricsReportResponse, status_code=200
+)
 def resolve_lyrics_report(
     report_id: int,
     db: Session = Depends(get_db),
@@ -678,7 +704,11 @@ def resolve_lyrics_report(
     return _report_to_dict(report)
 
 
-@router.post("/reports/{report_id}/undo", response_model=dict, status_code=200)
+@router.post(
+    "/reports/{report_id}/undo",
+    response_model=LyricsReportUndoneResponse,
+    status_code=200,
+)
 def undo_lyrics_report(
     report_id: int,
     db: Session = Depends(get_db),
@@ -774,7 +804,7 @@ def _fix_song_or_404(song_id: str, db: Session) -> DbSong:
     return song
 
 
-@router.get("/songs/{song_id}/line-fixes", response_model=List[dict])
+@router.get("/songs/{song_id}/line-fixes", response_model=List[LyricsLineFixResponse])
 def list_line_fixes(
     song_id: str,
     db: Session = Depends(get_db),
@@ -785,7 +815,9 @@ def list_line_fixes(
     return _line_fixes_to_dicts(LyricsLineFixRepository(db).for_song(song_id), song)
 
 
-@router.post("/songs/{song_id}/line-fixes", response_model=dict, status_code=200)
+@router.post(
+    "/songs/{song_id}/line-fixes", response_model=LineFixSavedResponse, status_code=200
+)
 @limiter.limit(LINE_FIX_RATE_LIMIT)
 def save_song_line_fix(
     request: Request,
@@ -834,7 +866,9 @@ def save_song_line_fix(
     }
 
 
-@router.delete("/line-fixes/{fix_id}", response_model=dict, status_code=200)
+@router.delete(
+    "/line-fixes/{fix_id}", response_model=LineFixUndoneResponse, status_code=200
+)
 def undo_song_line_fix(
     fix_id: int,
     db: Session = Depends(get_db),
@@ -854,7 +888,7 @@ def undo_song_line_fix(
     return {"restored": edit is not None, "songId": song.id if song else None}
 
 
-@router.get("/line-fixes/lost", response_model=List[dict])
+@router.get("/line-fixes/lost", response_model=List[LostLineFixResponse])
 def list_lost_line_fixes(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -886,7 +920,7 @@ class LyricsFeedbackRequest(BaseModel):
     rating: LyricsRating
 
 
-@router.post("/feedback", response_model=dict, status_code=200)
+@router.post("/feedback", response_model=LyricsFeedbackAnswerResponse, status_code=200)
 def answer_lyrics_feedback(
     body: LyricsFeedbackRequest,
     db: Session = Depends(get_db),
@@ -924,7 +958,7 @@ def answer_lyrics_feedback(
     return {"queueItemId": feedback.queue_item_id, "rating": feedback.rating}
 
 
-@router.get("/feedback", response_model=List[dict])
+@router.get("/feedback", response_model=List[SongLyricsFeedbackResponse])
 def list_lyrics_feedback(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -967,7 +1001,7 @@ def list_lyrics_feedback(
 # ============================================================================
 
 
-@router.get("/batch/align", response_model=dict)
+@router.get("/batch/align", response_model=BatchAlignStatusResponse)
 def batch_align_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -1037,7 +1071,7 @@ def _tell_session(
     from_thread.run(broadcast_lyrics_changed, manager, session_id, song_id)
 
 
-@router.get("/songs/{song_id}/options", response_model=List[dict])
+@router.get("/songs/{song_id}/options", response_model=List[LyricsOptionResponse])
 def list_song_lyrics_options(
     song_id: str,
     db: Session = Depends(get_db),
@@ -1047,7 +1081,9 @@ def list_song_lyrics_options(
     return list_options(db, _song_or_404(song_id, db))
 
 
-@router.post("/songs/{song_id}/options/{option_id}/use", response_model=dict)
+@router.post(
+    "/songs/{song_id}/options/{option_id}/use", response_model=LyricsOptionUsedResponse
+)
 def use_song_lyrics_option(
     song_id: str,
     option_id: int,
@@ -1078,7 +1114,10 @@ def use_song_lyrics_option(
     return result
 
 
-@router.post("/songs/{song_id}/options/next", response_model=dict)
+@router.post(
+    "/songs/{song_id}/options/next",
+    response_model=Union[LyricsOptionUsedResponse, NoOtherLyricsOptionResponse],
+)
 def use_next_song_lyrics_option(
     song_id: str,
     request: Request,
@@ -1105,7 +1144,9 @@ def use_next_song_lyrics_option(
     return result
 
 
-@router.post("/songs/{song_id}/redo", response_model=dict, status_code=202)
+@router.post(
+    "/songs/{song_id}/redo", response_model=LyricsRedoResponse, status_code=202
+)
 def redo_song_ai_lyrics(
     song_id: str,
     db: Session = Depends(get_db),

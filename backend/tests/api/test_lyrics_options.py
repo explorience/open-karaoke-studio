@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from tests.factories import alignment_queued
 
 from app.api.dependencies import RequesterContext, require_host_or_session_member
 from app.db.database import SessionLocal
@@ -176,7 +177,7 @@ def test_using_a_plain_option_shows_it_and_queues_its_timing(client):
 
     with patch(
         "app.jobs.lyrics_dispatch.realign_hand_picked_lyrics",
-        return_value={"dispatched": True},
+        return_value=alignment_queued(),
     ) as realign:
         resp = client.post(f"/api/lyrics/songs/{song_id}/options/{p}/use", json={})
 

@@ -5,18 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useApiQuery } from "@/hooks/api/useApi";
 import { createLogger } from "@/lib/logger";
+import type { ArtistImageSearchResponse } from "@/types/api.gen";
 
 const logger = createLogger("component:ArtistImageSearch");
 
-interface ImageCandidate {
-  thumb: string;
-  uri: string;
-  title: string;
-}
-
-interface ImageSearchResponse {
-  results: ImageCandidate[];
-}
+type ImageSearchResponse = ArtistImageSearchResponse;
 
 interface ArtistImageSearchProps {
   artistId: number;

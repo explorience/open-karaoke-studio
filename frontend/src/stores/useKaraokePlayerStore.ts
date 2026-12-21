@@ -22,12 +22,12 @@ import {
   MiniPlayerPosition,
   LocalUpdateTracker,
   ControlValue,
+  PerformanceControlName,
 } from "./shared/types";
 import {
   shouldIgnoreWebSocketUpdate as shouldIgnore,
   trackLocalUpdate,
   clearLocalUpdates,
-  toSnakeCase,
 } from "./shared/websocketSync";
 
 const logger = createLogger("store:player");
@@ -97,13 +97,13 @@ interface KaraokePlayerState {
   // Actions
   connect: () => void;
   disconnect: () => void;
-  setSongId: (id: string, duration?: number, gainDb?: number) => void;
+  setSongId: (id: string, duration?: number, gainDb?: number | null) => void;
   setSongAndLoad: (
     id: string,
     duration?: number,
     title?: string,
     artist?: string,
-    gainDb?: number,
+    gainDb?: number | null,
   ) => Promise<void>;
   /** The stage's song was taken off the queue: fade it out and let go of it. */
   unloadSong: () => Promise<void>;
@@ -140,50 +140,13 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
   // it (the player's load effect re-running mid-fade) doesn't load it twice.
   let switchingTo: string | null = null;
 
-  function socketEmit(messageType: string, data?: Record<string, unknown>) {
-    if (messageType === "update_performance_control") {
-      sessionWebSocketService.updatePerformanceControl(
-        (data?.control as string) || "",
-        data?.value as ControlValue,
-      );
-    } else if (messageType === "update_player_state") {
-      sessionWebSocketService.updatePlayerState({
-        isPlaying: data?.isPlaying as boolean,
-        currentTime: data?.currentTime as number,
-        duration: data?.duration as number,
-      });
-    } else if (messageType === "playback_play") {
-      sessionWebSocketService.playback();
-    } else if (messageType === "playback_pause") {
-      sessionWebSocketService.pause();
-    } else if (messageType === "song_loaded") {
-      sessionWebSocketService.songLoaded(
-        (data?.songId as string) || "",
-        (data?.duration as number) || 0,
-      );
-    } else if (messageType === "song_ready") {
-      sessionWebSocketService.songReady(
-        (data?.songId as string) || "",
-        (data?.duration as number) || 0,
-      );
-    } else if (messageType === "song_failed") {
-      sessionWebSocketService.songFailed((data?.songId as string) || "");
-    }
-  }
-
-  function updatePerformanceControl(control: string, value: unknown) {
-    const backendControl = toSnakeCase(control);
-    trackLocalUpdate(lastLocalUpdate, backendControl, value);
-    logger.debug(
-      "Sending performance control update:",
-      backendControl,
-      "=",
-      value,
-    );
-    socketEmit("update_performance_control", {
-      control: backendControl,
-      value,
-    });
+  function updatePerformanceControl(
+    control: PerformanceControlName,
+    value: ControlValue,
+  ) {
+    trackLocalUpdate(lastLocalUpdate, control, value);
+    logger.debug("Sending performance control update:", control, "=", value);
+    sessionWebSocketService.updatePerformanceControl(control, value);
   }
 
   // The stage owns the mix it is playing. Push it whenever the server's copy may
@@ -192,12 +155,12 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
   function pushMixToSession() {
     const { vocalVolume, backingVocalVolume, instrumentalVolume } =
       useAudioControlsStore.getState();
-    updatePerformanceControl("vocalVolume", vocalVolume);
-    updatePerformanceControl("backingVocalVolume", backingVocalVolume);
-    updatePerformanceControl("instrumentalVolume", instrumentalVolume);
+    updatePerformanceControl("vocal_volume", vocalVolume);
+    updatePerformanceControl("backing_vocal_volume", backingVocalVolume);
+    updatePerformanceControl("instrumental_volume", instrumentalVolume);
     pushHeadphonesToSession();
     updatePerformanceControl(
-      "lyricsOffset",
+      "lyrics_offset",
       useUIPreferencesStore.getState().lyricsOffset,
     );
   }
@@ -207,7 +170,7 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
     const available = usePlaybackStateStore.getState().headphonesReady;
     set({ headphonesAvailable: available });
     updatePerformanceControl(
-      "headphonesVolume",
+      "headphones_volume",
       available ? useAudioControlsStore.getState().headphonesVolume : null,
     );
   }
@@ -220,7 +183,7 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
     if (updates.currentTime !== undefined) {
       trackLocalUpdate(lastLocalUpdate, "current_time", updates.currentTime);
     }
-    socketEmit("update_player_state", updates);
+    sessionWebSocketService.updatePlayerState(updates);
   }
 
   // Subscribe to child store changes
@@ -306,24 +269,13 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
 
       const cleanupPerformanceState = sessionWebSocketService.on(
         "performance_state",
-        (data) => {
-          if (data && typeof data === "object" && "state" in data) {
-            const state = (data as { state: PerformanceState }).state;
-            get().updateFromWebSocket(state);
-          }
-        },
+        ({ state }) => get().updateFromWebSocket(state),
       );
 
       // The stage announces each song it loads; the server forwards that to
       // every other device in the session.
-      const handleSongAnnounced = (data: unknown) => {
-        if (data && typeof data === "object" && "state" in data) {
-          const state = (data as { state: PerformanceState }).state;
-          if (state.current_song_id !== undefined) {
-            set({ sessionSongId: state.current_song_id });
-          }
-        }
-      };
+      const handleSongAnnounced = ({ state }: { state: PerformanceState }) =>
+        set({ sessionSongId: state.current_song_id });
       const cleanupSongLoaded = sessionWebSocketService.on(
         "song_loaded",
         handleSongAnnounced,
@@ -335,22 +287,7 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
 
       const cleanupControlUpdated = sessionWebSocketService.on(
         "control_updated",
-        (data) => {
-          if (
-            data &&
-            typeof data === "object" &&
-            "control" in data &&
-            "value" in data
-          ) {
-            const { control, value } = data as {
-              control: string;
-              value: unknown;
-            };
-            get().updateFromWebSocket({
-              [control]: value,
-            } as Partial<PerformanceState>);
-          }
-        },
+        ({ control, value }) => get().updateFromWebSocket({ [control]: value }),
       );
 
       const cleanupPlaybackPlay = sessionWebSocketService.on(
@@ -393,27 +330,14 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
             "[KaraokePlayerStore] Received session_connected event",
             data,
           );
-          const connection = data as {
-            is_session_owner?: boolean;
-            performance_state?: Partial<PerformanceState>;
-          };
           // A phone opened mid-song learns the song here, not from song_loaded.
-          const songId = connection?.performance_state?.current_song_id;
           set({
             connected: true,
-            ...(songId !== undefined && { sessionSongId: songId }),
+            sessionSongId: data.performance_state.current_song_id,
           });
-          if (connection?.is_session_owner && get().songId) {
+          if (data.is_session_owner && get().songId) {
             pushMixToSession();
           }
-        },
-      );
-
-      const cleanupSessionError = sessionWebSocketService.on(
-        "session_error",
-        (data) => {
-          logger.error("[KaraokePlayerStore] Session error:", data);
-          set({ connected: false });
         },
       );
 
@@ -434,7 +358,6 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
         cleanupPlaybackPause,
         cleanupPlaybackRestart,
         cleanupSessionConnected,
-        cleanupSessionError,
         cleanupSessionEnded,
       ];
 
@@ -454,7 +377,7 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
       set({ connected: false });
     },
 
-    setSongId: (id: string, duration?: number, gainDb?: number) => {
+    setSongId: (id: string, duration?: number, gainDb?: number | null) => {
       usePlaybackStateStore.getState().setSongId(id, duration, gainDb);
       useUIPreferencesStore.getState().resetMiniPlayerDismissed();
     },
@@ -464,7 +387,7 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
       duration?: number,
       title?: string,
       artist?: string,
-      gainDb?: number,
+      gainDb?: number | null,
     ) => {
       if (id === switchingTo) return;
       switchingTo = id;
@@ -491,12 +414,7 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
       useUIPreferencesStore.getState().resetLyricsOffset();
       pushMixToSession();
 
-      socketEmit("song_loaded", {
-        songId: id,
-        duration: duration || 0,
-        currentTime: 0,
-        isPlaying: false,
-      });
+      sessionWebSocketService.songLoaded(id, duration || 0);
 
       await get().load();
 
@@ -523,16 +441,10 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
       const { duration, isReady } = usePlaybackStateStore.getState();
       if (!isReady) {
         // The server gives the turn back: nobody can sing a song that won't load.
-        socketEmit("song_failed", { songId: get().songId });
+        sessionWebSocketService.songFailed(get().songId ?? "");
         return;
       }
-      socketEmit("song_ready", {
-        songId: get().songId,
-        duration,
-        currentTime: 0,
-        isPlaying: false,
-        isReady: true,
-      });
+      sessionWebSocketService.songReady(get().songId ?? "", duration || 0);
     },
 
     play: () => {
@@ -564,12 +476,12 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
     },
 
     userPlay: () => {
-      socketEmit("playback_play", {});
+      sessionWebSocketService.playback();
       get().play();
     },
 
     userPause: () => {
-      socketEmit("playback_pause", {});
+      sessionWebSocketService.pause();
       get().pause();
     },
 
@@ -598,33 +510,33 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
 
     setVocalVolume: (volume: number) => {
       useAudioControlsStore.getState().setVocalVolume(volume);
-      updatePerformanceControl("vocalVolume", volume);
+      updatePerformanceControl("vocal_volume", volume);
     },
 
     setBackingVocalVolume: (volume: number) => {
       useAudioControlsStore.getState().setBackingVocalVolume(volume);
-      updatePerformanceControl("backingVocalVolume", volume);
+      updatePerformanceControl("backing_vocal_volume", volume);
     },
 
     setInstrumentalVolume: (volume: number) => {
       useAudioControlsStore.getState().setInstrumentalVolume(volume);
-      updatePerformanceControl("instrumentalVolume", volume);
+      updatePerformanceControl("instrumental_volume", volume);
     },
 
     setHeadphonesVolume: (volume: number) => {
       useAudioControlsStore.getState().setHeadphonesVolume(volume);
-      updatePerformanceControl("headphonesVolume", volume);
+      updatePerformanceControl("headphones_volume", volume);
     },
 
     setLyricsSize: (size: "small" | "medium" | "large") => {
       useUIPreferencesStore.getState().setLyricsSize(size);
       useSettingsStore.getState().setDisplaySettings({ lyricsSize: size });
-      updatePerformanceControl("lyricsSize", size);
+      updatePerformanceControl("lyrics_size", size);
     },
 
     setLyricsOffset: (offset: number) => {
       useUIPreferencesStore.getState().setLyricsOffset(offset);
-      updatePerformanceControl("lyricsOffset", offset);
+      updatePerformanceControl("lyrics_offset", offset);
     },
 
     setAutoScrollEnabled: (enabled: boolean) => {

@@ -461,6 +461,45 @@ def test_remote_controls_reach_the_stage_and_each_other(ws_setup):
             cm.__exit__(None, None, None)
 
 
+def test_a_bad_control_value_reaches_nobody(ws_setup):
+    """The whole state goes to every device, so one bad value would break them all."""
+    client, user_factory, session_factory, device_factory = ws_setup
+    host = user_factory("host")
+    session = session_factory(host_user_id=host.id)
+    token = create_access_token(host)
+    stage_cm, stage = _connect_owner(
+        client, session.session_id, device_factory(session.session_id), token
+    )
+    remote_cm, remote = _connect_remote(client, session.session_id, token)
+    try:
+        for control, value in (("vocal_volume", "loud"), ("lyrics_size", 3)):
+            remote.send_json(
+                {
+                    "type": "update_performance_control",
+                    "control": control,
+                    "value": value,
+                }
+            )
+            assert remote.receive_json() == {
+                "type": "permission_denied",
+                "action": "update_performance_control",
+                "reason": f"Not a valid value for {control}",
+            }
+        # Not JSON, not an object, and a type from another version: ignored.
+        for raw in ("{", "[]", '{"type": "from_a_newer_page"}'):
+            remote.send_text(raw)
+        remote.send_json({"type": "join_performance"})
+        state = remote.receive_json()["state"]
+        assert state["vocal_volume"] == 0
+        assert state["lyrics_size"] == "medium"
+
+        remote.send_json({"type": "playback_pause"})
+        assert stage.receive_json()["type"] == "playback_pause"
+    finally:
+        for cm in (remote_cm, stage_cm):
+            cm.__exit__(None, None, None)
+
+
 def test_restart_is_host_only(ws_setup):
     client, _, session_factory, device_factory = ws_setup
     session = session_factory(host_user_id=None)

@@ -117,7 +117,13 @@ class TestArtistImage:
 class TestSearchArtistImages:
     def test_returns_candidates(self, client, db, image_service):
         artist = _artist(db, "Queen")
-        candidates = [{"url": "https://example.com/queen.jpg"}]
+        candidates = [
+            {
+                "thumb": "https://example.com/queen-small.jpg",
+                "uri": "https://example.com/queen.jpg",
+                "title": "Queen",
+            }
+        ]
         image_service.search_artist_images.return_value = candidates
 
         response = client.get(

@@ -7,29 +7,20 @@ import {
   useApiQuery,
 } from "@/hooks/api/useApi";
 import { apiFetch } from "@/lib/apiFetch";
+import type {
+  BitrateCompareResponse,
+  BitrateCompareSong,
+  TrialTally,
+} from "@/types/api.gen";
 
-export type BitrateStem = "instrumental" | "vocals" | "backing_vocals";
+export type { TrialTally, BitrateCompareSong };
+
+export type BitrateStem = BitrateCompareSong["stems"][number];
 export type BitrateVersion = "128" | "320" | "lossless";
 /** A blind guess at which of A and B is 320k, as the page judged it. */
-export type TrialAnswer = "right" | "wrong" | "cant_tell";
+export type TrialAnswer = keyof TrialTally;
 
-export type TrialTally = Record<TrialAnswer, number>;
-
-export interface BitrateCompareSong {
-  songId: string;
-  title: string;
-  artist: string;
-  duration: number;
-  /** The stems that have all three versions. */
-  stems: BitrateStem[];
-  trials: TrialTally;
-}
-
-export interface BitrateCompareList {
-  songs: BitrateCompareSong[];
-  trials: TrialTally;
-  trialsByStem: Record<BitrateStem, TrialTally>;
-}
+export type BitrateCompareList = BitrateCompareResponse;
 
 const KEY = ["admin", "bitrate-compare"] as const;
 

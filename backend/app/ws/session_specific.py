@@ -9,15 +9,34 @@ import asyncio
 import json
 import logging
 import secrets
-from typing import Dict, NamedTuple, Optional, Set, Tuple
+from typing import Any, Dict, NamedTuple, Optional, Set, Tuple
 
 from fastapi import WebSocket, WebSocketDisconnect
-
-logger = logging.getLogger(__name__)
-
+from pydantic import ValidationError
 
 from app.db.database import get_db_session
 from app.db.models import KaraokeSession, SessionPlaybackState, User
+from app.schemas.ws import (
+    AuthFailedMessage,
+    ControlUpdatedMessage,
+    LyricsOptionsClosedMessage,
+    LyricsOptionsOpenedMessage,
+    OpenLyricsOptionsMessage,
+    PerformanceControls,
+    PerformanceState,
+    PermissionDeniedMessage,
+    PlaybackRestartMessage,
+    PlayerStateMessage,
+    PresenceAcknowledgedMessage,
+    PresenceMessage,
+    QueueJoinedMessage,
+    SessionAuthenticateMessage,
+    SessionClientMessage,
+    SessionConnectedMessage,
+    SongProgressMessage,
+    UpdatePerformanceControlMessage,
+    UpdatePlayerStateMessage,
+)
 from app.services import turn_service
 from app.services.auth_service import verify_token
 from app.services.performance_history_service import record_finished_if_due
@@ -32,20 +51,24 @@ from .presence import (
 )
 from .queue import broadcast_queue_update, load_queue_payload
 
-# Session-based performance state - separate state for each session
-session_performance_states = {}
+logger = logging.getLogger(__name__)
 
-# Keys any connection may set via `update_performance_control` (performer phones send
-# these from /controls). Playback keys (is_playing, current_time, ...) live in the same
-# dict but only the session owner may change them, through the player messages.
-PERFORMANCE_CONTROLS = frozenset(
+# Each session's live state. Any member may change the PerformanceControls half
+# (performer phones send them from /controls); the rest is playback, which only the
+# session owner may change, through the player messages.
+session_performance_states: Dict[str, PerformanceState] = {}
+
+# Messages only the session owner may send
+HOST_ONLY_MESSAGES = frozenset(
     {
-        "vocal_volume",
-        "backing_vocal_volume",
-        "instrumental_volume",
-        "headphones_volume",
-        "lyrics_size",
-        "lyrics_offset",
+        "update_player_state",
+        "playback_play",
+        "playback_pause",
+        "playback_restart",
+        "reset_player_state",
+        "song_loaded",
+        "song_ready",
+        "song_failed",
     }
 )
 
@@ -159,25 +182,9 @@ def resolve_host_claim(token: str, session_id: str) -> Tuple[bool, Optional[str]
         return user_id == session.host_user_id, None
 
 
-def get_session_performance_state(session_id: str):
+def get_session_performance_state(session_id: str) -> PerformanceState:
     """Get or create performance state for a specific session."""
-    if session_id not in session_performance_states:
-        session_performance_states[session_id] = {
-            "vocal_volume": 0.0,  # Songs start with the lead vocal off
-            "backing_vocal_volume": 1.0,
-            "instrumental_volume": 1.0,
-            # The lead vocal in the singer's headphones. None until the stage
-            # reports a headphones output, so phones hide the control.
-            "headphones_volume": None,
-            "lyrics_size": "medium",
-            "lyrics_offset": 0,
-            "current_time": 0,
-            "duration": 0,
-            "is_playing": False,
-            "current_song_id": None,
-            "is_ready": False,
-        }
-    return session_performance_states[session_id]
+    return session_performance_states.setdefault(session_id, PerformanceState())
 
 
 def load_persisted_playback_state(session_id: str) -> Optional[dict]:
@@ -206,7 +213,8 @@ def load_persisted_playback_state(session_id: str) -> Optional[dict]:
 def hydrate_session_performance_state(session_id: str, persisted: Optional[dict]):
     """Hydrate in-memory performance state from persisted playback state."""
     if persisted is not None:
-        get_session_performance_state(session_id).update(persisted)
+        state = get_session_performance_state(session_id)
+        session_performance_states[session_id] = state.model_copy(update=persisted)
 
 
 def persist_session_playback_state(
@@ -357,10 +365,10 @@ def _is_live(session_id: str) -> bool:
 
 
 async def _authenticate_remote(
-    token: object, session_id: str
+    token: Optional[str], session_id: str
 ) -> Optional[AuthenticatedConnection]:
     """A remote control gets in on the host's JWT alone, for their own running session."""
-    if not isinstance(token, str) or not token:
+    if not token:
         return None
     is_session_owner, _error = await asyncio.to_thread(
         resolve_host_claim, token, session_id
@@ -390,24 +398,21 @@ async def _authenticate_connection(
         raw = await asyncio.wait_for(
             websocket.receive_text(), timeout=AUTH_TIMEOUT_SECONDS
         )
-        message = json.loads(raw)
-    except (asyncio.TimeoutError, json.JSONDecodeError):
+        message = SessionAuthenticateMessage.model_validate_json(raw)
+    except (asyncio.TimeoutError, ValidationError):
         return None
 
-    if not isinstance(message, dict) or message.get("type") != "authenticate":
-        return None
+    if message.remote:
+        return await _authenticate_remote(message.token, session_id)
 
-    if message.get("remote") is True:
-        return await _authenticate_remote(message.get("token"), session_id)
-
-    device_id = message.get("device_id")
-    if not isinstance(device_id, str) or not device_id:
+    device_id = message.device_id
+    if not device_id:
         return None
 
     if not await asyncio.to_thread(_is_member, session_id, device_id):
         return None
 
-    token = message.get("token")
+    token = message.token
     if not token:
         return AuthenticatedConnection(device_id, False)
 
@@ -416,9 +421,89 @@ async def _authenticate_connection(
     )
     if error:
         logger.warning("Session %s host claim failed: %s", session_id, error)
-        await websocket.send_text(json.dumps({"type": "auth_failed", "reason": error}))
+        await websocket.send_text(AuthFailedMessage(reason=error).model_dump_json())
         return AuthenticatedConnection(device_id, False)
     return AuthenticatedConnection(device_id, is_session_owner)
+
+
+async def _apply_player_message(session_id: str, message: Any) -> bool:
+    """Apply a player message from the session owner to the live state and the saved one.
+
+    Returns whether the turn moved.
+    """
+    state = get_session_performance_state(session_id)
+    saved_only: Dict[str, Any] = {}
+
+    if isinstance(message, UpdatePlayerStateMessage):
+        changes = {
+            name: value
+            for name, value in (
+                ("is_playing", message.isPlaying),
+                ("current_time", message.currentTime),
+                ("duration", message.duration),
+            )
+            if value is not None
+        }
+    elif isinstance(message, SongProgressMessage):
+        changes = {
+            "current_time": message.currentTime or 0,
+            "is_playing": bool(message.isPlaying),
+            "is_ready": (
+                message.type == "song_ready"
+                if message.isReady is None
+                else message.isReady
+            ),
+        }
+        if message.songId:
+            changes["current_song_id"] = message.songId
+        if message.duration and message.duration > 0:
+            changes["duration"] = message.duration
+        else:
+            saved_only["duration"] = 0
+    elif message.type == "song_failed":
+        state.is_playing = False
+        state.is_ready = False
+        return await asyncio.to_thread(record_song_failed, session_id)
+    elif message.type == "reset_player_state":
+        changes = {"current_time": 0, "is_playing": False}
+    else:
+        changes = {"is_playing": message.type == "playback_play"}
+
+    for name, value in changes.items():
+        setattr(state, name, value)
+    return await asyncio.to_thread(
+        persist_session_playback_state, session_id, **changes, **saved_only
+    )
+
+
+def _read_message(raw: str) -> Tuple[Any, Optional[str]]:
+    """Parse a client's message.
+
+    Returns (message, None), (None, why it was refused), or (None, None) for one to
+    ignore: not a JSON object, or a type this server doesn't know (a newer or older page).
+    """
+    try:
+        return SessionClientMessage.model_validate_json(raw).root, None
+    except ValidationError as error:
+        if error.errors()[0]["type"] in (
+            "json_invalid",
+            "union_tag_invalid",
+            "union_tag_not_found",
+        ):
+            logger.debug("Ignored a session message: %s", error)
+            return None, None
+
+    message = json.loads(raw)
+    if not isinstance(message, dict):
+        return None, None
+    message_type = message["type"]
+    if message_type == "presence":
+        return None, "Malformed presence report"
+    if message_type == "update_performance_control":
+        return None, f"Not a performance control: {message.get('control')}"
+    if message_type == "open_lyrics_options":
+        return None, f"Not a lyrics options mode: {message.get('mode')}"
+    return None, f"Malformed {message_type}"
 
 
 async def websocket_unified_session_endpoint(
@@ -443,7 +528,7 @@ async def websocket_unified_session_endpoint(
 
     if connection is None:
         await websocket.send_text(
-            json.dumps({"type": "auth_failed", "reason": "not_a_member"})
+            AuthFailedMessage(reason="not_a_member").model_dump_json()
         )
         await websocket.close(code=1008, reason="Not a member of this session")
         return
@@ -489,291 +574,151 @@ async def websocket_unified_session_endpoint(
         presence = await build_performer_presence(manager, session_id)
 
         # Send current state to new connection
-        session_state = get_session_performance_state(session_id)
         await websocket.send_text(
-            json.dumps(
-                {
-                    "type": "session_connected",
-                    "session_id": session_id,
-                    "device_id": ws_connection_id,
-                    "is_session_owner": is_session_owner,
-                    "performance_state": session_state,
-                    # Same shape as `presence_updated.performers`, so a stage that
-                    # connects mid-song knows whose phone is open without waiting
-                    # for someone's phone to change.
-                    "presence": presence,
-                }
-            )
+            SessionConnectedMessage(
+                session_id=session_id,
+                device_id=ws_connection_id,
+                is_session_owner=is_session_owner,
+                performance_state=get_session_performance_state(session_id),
+                # So a stage that connects mid-song knows whose phone is open
+                # without waiting for someone's phone to change.
+                presence=presence,
+            ).model_dump_json()
         )
 
+        async def refuse(action: str, reason: str) -> None:
+            await websocket.send_text(
+                PermissionDeniedMessage(action=action, reason=reason).model_dump_json()
+            )
+
         while True:
-            data = await websocket.receive_text()
-            message = json.loads(data)
-            message_type = message.get("type")
+            raw = await websocket.receive_text()
+            message, refusal = _read_message(raw)
+            if message is None:
+                if refusal is not None:
+                    await refuse(json.loads(raw)["type"], refusal)
+                continue
+
+            if message.type in HOST_ONLY_MESSAGES and not is_session_owner:
+                await refuse(message.type, "Host-only action")
+                continue
 
             # === PRESENCE ===
             # Sent by every device on open, on each visibility change and on each
             # route change. Recorded against the device this socket authenticated
             # as - a socket can only ever speak for itself.
-            if message_type == "presence":
+            if isinstance(message, PresenceMessage):
                 if member_device_id is None:
                     continue  # A remote control is nobody's phone.
-                visible = message.get("visible")
-                on_controls = message.get("on_controls", False)
-                if not isinstance(visible, bool) or not isinstance(on_controls, bool):
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "permission_denied",
-                                "action": message_type,
-                                "reason": "Malformed presence report",
-                            }
-                        )
-                    )
-                    continue
 
                 changed = manager.set_presence(
-                    session_id, member_device_id, ws_connection_id, visible, on_controls
+                    session_id,
+                    member_device_id,
+                    ws_connection_id,
+                    message.visible,
+                    message.on_controls,
                 )
 
                 # Personal reply: which roster seat this device is. The phone
                 # compares it with the queue's current item to know its song has
                 # started. Looked up per report, so a seat linked after connect
                 # is picked up on the next one.
+                performer_id = await asyncio.to_thread(
+                    find_linked_performer_id, session_id, member_device_id
+                )
                 await websocket.send_text(
-                    json.dumps(
-                        {
-                            "type": "presence_acknowledged",
-                            "performer_id": await asyncio.to_thread(
-                                find_linked_performer_id, session_id, member_device_id
-                            ),
-                        }
-                    )
+                    PresenceAcknowledgedMessage(
+                        performer_id=performer_id
+                    ).model_dump_json()
                 )
 
                 if changed:
                     await broadcast_presence_update(manager, session_id)
-                continue
 
-            # === PERFORMANCE & PLAYER STATE MESSAGES ===
-            if message_type == "join_performance":
+            # === PERFORMANCE CONTROLS ===
+            elif message.type == "join_performance":
                 await websocket.send_text(
-                    json.dumps(
-                        {
-                            "type": "performance_state",
-                            "state": get_session_performance_state(session_id),
-                        }
-                    )
+                    PlayerStateMessage(
+                        type="performance_state",
+                        state=get_session_performance_state(session_id),
+                    ).model_dump_json()
                 )
 
-            elif message_type == "update_performance_control":
-                control_name = message.get("control")
-                value = message.get("value")
-
-                if control_name not in PERFORMANCE_CONTROLS:
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "permission_denied",
-                                "action": message_type,
-                                "reason": f"Not a performance control: {control_name}",
-                            }
-                        )
+            elif isinstance(message, UpdatePerformanceControlMessage):
+                control = message.control
+                # Checked before it's stored: everyone in the session is sent
+                # the whole state, so one bad value would reach them all.
+                try:
+                    controls = PerformanceControls.model_validate(
+                        {control: message.value}
                     )
+                except ValidationError:
+                    await refuse(message.type, f"Not a valid value for {control}")
                     continue
 
-                session_state = get_session_performance_state(session_id)
-                session_state[control_name] = value
+                value = getattr(controls, control)
+                setattr(get_session_performance_state(session_id), control, value)
 
                 # Broadcast to all devices in this session
                 await manager.broadcast_to_room(
                     session_room,
-                    {
-                        "type": "control_updated",
-                        "control": control_name,
-                        "value": value,
-                    },
+                    ControlUpdatedMessage(control=control, value=value),
                     exclude=websocket,
                 )
 
-            elif message_type == "update_player_state":
-                if not is_session_owner:
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "permission_denied",
-                                "action": message_type,
-                                "reason": "Host-only action",
-                            }
-                        )
-                    )
-                    continue
-
-                is_playing = message.get("isPlaying")
-                current_time = message.get("currentTime")
-                duration = message.get("duration")
-                session_state = get_session_performance_state(session_id)
-
-                if is_playing is not None:
-                    session_state["is_playing"] = is_playing
-                if current_time is not None:
-                    session_state["current_time"] = current_time
-                if duration is not None:
-                    session_state["duration"] = duration
-
-                turn_moved = await asyncio.to_thread(
-                    persist_session_playback_state,
-                    session_id,
-                    is_playing=is_playing,
-                    current_time=current_time,
-                    duration=duration,
-                )
-
-                # Broadcast player state to all devices in session
-                await manager.broadcast_to_room(
-                    session_room,
-                    {"type": "performance_state", "state": session_state},
-                    exclude=websocket,
-                )
-                if turn_moved:
-                    await broadcast_queue_update(manager, session_id)
-
-            elif message_type in [
-                "playback_play",
-                "playback_pause",
-                "reset_player_state",
-                "song_loaded",
-                "song_ready",
-                "song_failed",
-            ]:
-                if not is_session_owner:
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "permission_denied",
-                                "action": message_type,
-                                "reason": "Host-only action",
-                            }
-                        )
-                    )
-                    continue
-
-                session_state = get_session_performance_state(session_id)
-                turn_moved = False
-                if message_type == "playback_play":
-                    session_state["is_playing"] = True
-                    turn_moved = await asyncio.to_thread(
-                        persist_session_playback_state, session_id, is_playing=True
-                    )
-                elif message_type == "song_failed":
-                    session_state["is_playing"] = False
-                    session_state["is_ready"] = False
-                    turn_moved = await asyncio.to_thread(record_song_failed, session_id)
-                elif message_type == "playback_pause":
-                    session_state["is_playing"] = False
-                    await asyncio.to_thread(
-                        persist_session_playback_state, session_id, is_playing=False
-                    )
-                elif message_type == "reset_player_state":
-                    session_state["current_time"] = 0
-                    session_state["is_playing"] = False
-                    await asyncio.to_thread(
-                        persist_session_playback_state,
-                        session_id,
-                        current_time=0,
-                        is_playing=False,
-                    )
-                elif message_type in ["song_loaded", "song_ready"]:
-                    # Update song info from message
-                    song_id = message.get("songId")
-                    duration = message.get("duration", 0)
-                    if song_id:
-                        session_state["current_song_id"] = song_id
-                    if duration > 0:
-                        session_state["duration"] = duration
-                    session_state["current_time"] = message.get("currentTime", 0)
-                    session_state["is_playing"] = message.get("isPlaying", False)
-                    session_state["is_ready"] = message.get(
-                        "isReady", message_type == "song_ready"
-                    )
-
-                    await asyncio.to_thread(
-                        persist_session_playback_state,
-                        session_id,
-                        current_song_id=song_id,
-                        duration=duration,
-                        current_time=session_state["current_time"],
-                        is_playing=session_state["is_playing"],
-                        is_ready=session_state["is_ready"],
-                    )
-
-                # Broadcast to all devices in this session
-                await manager.broadcast_to_room(
-                    session_room,
-                    {"type": message_type, "state": session_state},
-                    exclude=websocket,
-                )
-                if turn_moved:
-                    await broadcast_queue_update(manager, session_id)
-
+            # === PLAYER STATE ===
             # Start the song over. The stage does it and reports back, so there's
             # nothing to store here.
-            elif message_type == "playback_restart":
-                if not is_session_owner:
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "permission_denied",
-                                "action": message_type,
-                                "reason": "Host-only action",
-                            }
-                        )
-                    )
-                    continue
+            elif message.type == "playback_restart":
                 await manager.broadcast_to_room(
-                    session_room, {"type": "playback_restart"}, exclude=websocket
+                    session_room, PlaybackRestartMessage(), exclude=websocket
                 )
+
+            elif message.type in HOST_ONLY_MESSAGES:
+                turn_moved = await _apply_player_message(session_id, message)
+
+                # Broadcast to all devices in this session
+                await manager.broadcast_to_room(
+                    session_room,
+                    PlayerStateMessage(
+                        type=(
+                            "performance_state"
+                            if message.type == "update_player_state"
+                            else message.type
+                        ),
+                        state=get_session_performance_state(session_id),
+                    ),
+                    exclude=websocket,
+                )
+                if turn_moved:
+                    await broadcast_queue_update(manager, session_id)
 
             # === LYRICS OPTIONS PANEL ===
             # Any member (the singer's phone, the host) can open the panel on
             # the TV, for whoever has the mouse there. Nothing is stored: it's
             # a nudge, not session state.
-            elif message_type == "open_lyrics_options":
-                mode = message.get("mode")
-                if mode not in ("words", "timing"):
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "permission_denied",
-                                "action": message_type,
-                                "reason": f"Not a lyrics options mode: {mode}",
-                            }
-                        )
-                    )
-                    continue
+            elif isinstance(message, OpenLyricsOptionsMessage):
                 await manager.broadcast_to_room(
                     session_room,
-                    {"type": "lyrics_options_opened", "mode": mode},
+                    LyricsOptionsOpenedMessage(mode=message.mode),
                     exclude=websocket,
                 )
 
-            elif message_type == "close_lyrics_options":
+            elif message.type == "close_lyrics_options":
                 await manager.broadcast_to_room(
-                    session_room,
-                    {"type": "lyrics_options_closed"},
-                    exclude=websocket,
+                    session_room, LyricsOptionsClosedMessage(), exclude=websocket
                 )
 
             # === QUEUE MANAGEMENT MESSAGES ===
-            elif message_type == "join_queue_room":
+            elif message.type == "join_queue_room":
                 await websocket.send_text(
-                    json.dumps({"type": "queue_joined", "room": session_room})
+                    QueueJoinedMessage(room=session_room).model_dump_json()
                 )
 
-            elif message_type == "request_queue_update":
+            elif message.type == "request_queue_update":
                 payload = await asyncio.to_thread(load_queue_payload, session_id)
                 if payload is not None:
-                    await websocket.send_text(json.dumps(payload))
+                    await websocket.send_text(payload.model_dump_json())
 
     except WebSocketDisconnect:
         logger.info(

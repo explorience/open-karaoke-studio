@@ -31,7 +31,7 @@ function describeWhen(iso: string | null | undefined): string | null {
 }
 
 /** The error's first line: enough to tell failures apart in the list. */
-function firstLine(message: string | undefined): string {
+function firstLine(message: string | null): string {
   return message?.split("\n").find((line) => line.trim()) ?? "No reason given";
 }
 

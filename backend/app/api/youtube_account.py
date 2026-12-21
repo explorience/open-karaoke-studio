@@ -12,21 +12,22 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_db, require_admin
 from app.db.models import User
 from app.exceptions import ServiceError, ValidationError
+from app.schemas.base import ApiModel
 from app.services import youtube_account
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/youtube-account", tags=["admin"])
 
 
-class YouTubeAccountStatus(BaseModel):
+class YouTubeAccountStatus(ApiModel):
     status: Literal["unchecked", "working", "signed_out", "age_unverified"]
     linkedAt: str
     checkedAt: Optional[str]
 
 
-class YouTubeAccountResponse(BaseModel):
-    # None: no account is linked.
+class YouTubeAccountResponse(ApiModel):
     account: Optional[YouTubeAccountStatus]
+    """None: no account is linked."""
 
 
 class LinkYouTubeAccountRequest(BaseModel):

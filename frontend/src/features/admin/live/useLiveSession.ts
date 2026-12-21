@@ -21,12 +21,9 @@ import type {
   LocalUpdateTracker,
   PerformanceState,
 } from "@/stores/shared/types";
+import type { SessionResponse } from "@/types/api.gen";
 
-interface HostSession {
-  session_id: string;
-  display_code: string;
-  queue_order_mode?: "append" | "rotation";
-}
+type HostSession = SessionResponse;
 
 const SESSION_KEY = ["live-session"] as const;
 // How soon the page notices a session that started, or replaced this one.
@@ -55,11 +52,13 @@ const INITIAL_STATE: PerformanceState = {
   vocal_volume: 0,
   backing_vocal_volume: 1,
   instrumental_volume: 1,
+  headphones_volume: null,
   lyrics_size: "medium",
   lyrics_offset: 0,
   current_time: 0,
   duration: 0,
   is_playing: false,
+  current_song_id: null,
   is_ready: false,
 };
 

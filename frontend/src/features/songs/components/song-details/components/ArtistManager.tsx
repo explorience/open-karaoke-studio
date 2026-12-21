@@ -119,7 +119,7 @@ export const ArtistManager: React.FC<ArtistManagerProps> = ({
   const add = (name: string, role: SongArtist["role"]) => {
     // Negative ids stand in until the server gives the artist its own.
     const id = -Date.now();
-    const added = { id, name, role };
+    const added = { id, name, role, creditedAs: null };
     onChange(
       role === "primary"
         ? [...primaries, added, ...featured]

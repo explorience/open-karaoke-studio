@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from tests.factories import alignment_queued
 
 from app.api.dependencies import RequesterContext, require_host_or_session_member
 from app.db.database import SessionLocal
@@ -125,7 +126,7 @@ def _as_guest(client):
 def test_undoing_a_report_puts_the_flag_back_with_the_lyrics(client):
     song_id = _transcribed_song(client)
     with _as_guest(client), patch("app.api.lyrics.FileService") as files, patch(
-        "app.api.lyrics.enqueue_song_alignment", return_value={"dispatched": True}
+        "app.api.lyrics.enqueue_song_alignment", return_value=alignment_queued()
     ):
         files.return_value.get_vocals_path.return_value.exists.return_value = True
         report_id = client.post(
@@ -139,7 +140,9 @@ def test_undoing_a_report_puts_the_flag_back_with_the_lyrics(client):
     db.commit()
     db.close()
 
-    with patch("app.api.lyrics.realign_hand_picked_lyrics"):
+    with patch(
+        "app.api.lyrics.realign_hand_picked_lyrics", return_value=alignment_queued()
+    ):
         resp = client.post(f"/api/lyrics/reports/{report_id}/undo")
 
     assert resp.json()["restored"] is True

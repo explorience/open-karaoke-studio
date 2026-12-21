@@ -16,6 +16,10 @@ import { Label } from "@/components/ui/label";
 import { useApiMutation } from "@/hooks/api/useApi";
 import { Artist } from "@/hooks/api/useArtists";
 import { createLogger } from "@/lib/logger";
+import type {
+  SplitArtistCreditsRequest,
+  SplitArtistCreditsResponse,
+} from "@/types/api.gen";
 
 const logger = createLogger("component:ManageCollabsDialog");
 
@@ -23,14 +27,6 @@ interface ManageCollabsDialogProps {
   artist: Artist;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}
-
-interface SplitArtistCreditsRequest {
-  credits: { name: string; role: "primary" | "featured" }[];
-}
-
-interface SplitArtistCreditsResponse {
-  updated: number;
 }
 
 const ManageCollabsDialog: React.FC<ManageCollabsDialogProps> = ({

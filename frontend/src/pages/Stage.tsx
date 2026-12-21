@@ -274,7 +274,7 @@ const Stage: React.FC = () => {
     );
   }
 
-  const handleRemoveFromQueue = async (id: string) => {
+  const handleRemoveFromQueue = async (id: number) => {
     try {
       await removeFromQueueMutation.mutateAsync(id);
       // Backend now automatically broadcasts updates, no need to notify manually
@@ -284,7 +284,7 @@ const Stage: React.FC = () => {
     }
   };
 
-  const handlePlayFromQueue = async (id: string) => {
+  const handlePlayFromQueue = async (id: number) => {
     try {
       await playFromQueueMutation.mutateAsync(id);
       // Backend now automatically broadcasts updates, no need to notify manually

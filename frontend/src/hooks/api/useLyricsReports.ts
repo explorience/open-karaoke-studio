@@ -1,36 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
 
 import { apiSend, useApiMutation, useApiQuery } from "@/hooks/api/useApi";
+import type { LyricsReportResponse } from "@/types/api.gen";
 
 /** "words": the text is wrong. "timing": the words are right but out of sync. */
-export type LyricsReportKind = "words" | "timing";
+export type LyricsReportKind = LyricsReportResponse["kind"];
 
 /** What the app's automatic fix did about a report. */
-export type LyricsReportOutcome =
-  | "replaced"
-  | "retimed"
-  | "transcribed"
-  | "unchanged";
+export type LyricsReportOutcome = NonNullable<LyricsReportResponse["outcome"]>;
 
-export interface LyricsReport {
-  id: number;
-  songId: string;
-  title: string | null;
-  artist: string | null;
-  kind: LyricsReportKind;
-  reportCount: number;
-  reporterName: string | null;
-  createdAt: string | null;
-  lastReportedAt: string | null;
-  /** null while the fix is still running. */
-  outcome: LyricsReportOutcome | null;
-  resolved: boolean;
-  /** Where the word timings on screen came from ("lrclib:1", "asr:whisperx"). */
-  lyricsSource: string | null;
-  lyricsHandPicked: boolean;
-  /** The lyrics from before the report were kept, so they can be put back. */
-  canRestore: boolean;
-}
+export type LyricsReport = LyricsReportResponse;
 
 const REPORTS_KEY = ["lyrics", "reports"] as const;
 

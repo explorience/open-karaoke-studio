@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.schemas.ws import PlaybackRestartMessage
 from app.ws.connection_manager import SessionConnectionManager
 
 
@@ -267,18 +268,6 @@ async def test_leave_room_noop_for_unknown_room(manager):
 
 
 # ---------------------------------------------------------------------------
-# send_personal_message
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_send_personal_message_sends_json(manager):
-    ws = _fake_ws()
-    await manager.send_personal_message({"type": "test", "value": 42}, ws)
-    ws.send_text.assert_called_once_with(json.dumps({"type": "test", "value": 42}))
-
-
-# ---------------------------------------------------------------------------
 # broadcast_to_room
 # ---------------------------------------------------------------------------
 
@@ -287,8 +276,8 @@ async def test_send_personal_message_sends_json(manager):
 async def test_broadcast_to_room_sends_to_all(manager):
     ws1, ws2 = _fake_ws(), _fake_ws()
     manager.rooms["room-1"] = [ws1, ws2]
-    await manager.broadcast_to_room("room-1", {"type": "update"})
-    ws1.send_text.assert_called_once()
+    await manager.broadcast_to_room("room-1", PlaybackRestartMessage())
+    ws1.send_text.assert_called_once_with('{"type":"playback_restart"}')
     ws2.send_text.assert_called_once()
 
 
@@ -296,14 +285,14 @@ async def test_broadcast_to_room_sends_to_all(manager):
 async def test_broadcast_to_room_excludes_sender(manager):
     ws1, ws2 = _fake_ws(), _fake_ws()
     manager.rooms["room-1"] = [ws1, ws2]
-    await manager.broadcast_to_room("room-1", {"type": "update"}, exclude=ws1)
+    await manager.broadcast_to_room("room-1", PlaybackRestartMessage(), exclude=ws1)
     ws1.send_text.assert_not_called()
     ws2.send_text.assert_called_once()
 
 
 @pytest.mark.asyncio
 async def test_broadcast_to_nonexistent_room_does_not_raise(manager):
-    await manager.broadcast_to_room("nonexistent", {"type": "update"})
+    await manager.broadcast_to_room("nonexistent", PlaybackRestartMessage())
 
 
 @pytest.mark.asyncio
@@ -313,7 +302,7 @@ async def test_broadcast_cleans_up_failed_connections(manager):
     ws_bad.send_text.side_effect = Exception("disconnected")
     manager.rooms["room-1"] = [ws_good, ws_bad]
     manager.active_connections.extend([ws_good, ws_bad])
-    await manager.broadcast_to_room("room-1", {"type": "update"})
+    await manager.broadcast_to_room("room-1", PlaybackRestartMessage())
     assert ws_bad not in manager.active_connections
 
 

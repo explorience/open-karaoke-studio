@@ -30,6 +30,7 @@ from app.api.dependencies import (
 )
 from app.db.models import KaraokeSession, SessionDevice, SessionPerformer, User
 from app.limiter import limiter
+from app.schemas.base import ApiModel
 from app.schemas.song import SongSummary
 from app.services import turn_service
 from app.services.demo_service import DEMO_SESSION_ENDED_DETAIL, is_demo_session
@@ -56,7 +57,10 @@ router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 # ============================================================================
 
 
-class DeviceInfo(BaseModel):
+QueueOrderMode = Literal["append", "rotation"]
+
+
+class DeviceInfo(ApiModel):
     """Connected device information"""
 
     device_id: str
@@ -66,7 +70,7 @@ class DeviceInfo(BaseModel):
     display_name: Optional[str] = None
 
 
-class SessionResponse(BaseModel):
+class SessionResponse(ApiModel):
     """Response model for session operations"""
 
     session_id: str
@@ -79,10 +83,10 @@ class SessionResponse(BaseModel):
     created_at: str
     expires_at: str
     is_active: bool
-    queue_order_mode: str
-    # Hosted by a demo pool account. Phones read it to send a guest straight
-    # to adding a song, which the guided tour waits on.
+    queue_order_mode: QueueOrderMode
     is_demo: bool
+    """Hosted by a demo pool account. Phones read it to send a guest straight to adding
+    a song, which the guided tour waits on."""
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -110,7 +114,7 @@ class SessionCreateRequest(BaseModel):
     performer_names: Optional[List[str]] = Field(
         None, description="Pre-seed the roster"
     )
-    queue_order_mode: Optional[Literal["append", "rotation"]] = Field(
+    queue_order_mode: Optional[QueueOrderMode] = Field(
         None,
         description="Override tonight's rotation mode; unset keeps the column default (rotation)",
     )
@@ -149,7 +153,7 @@ class SessionJoinByIdRequest(BaseModel):
     display_name: Optional[str] = Field(None, description="Display name for the user")
 
 
-class SessionValidationResponse(BaseModel):
+class SessionValidationResponse(ApiModel):
     """Response model for session validation"""
 
     valid: bool
@@ -161,13 +165,13 @@ class SessionValidationResponse(BaseModel):
     error: Optional[str] = None
 
 
-class SessionLeaveResponse(BaseModel):
+class SessionLeaveResponse(ApiModel):
     """Response model for leaving a session"""
 
     message: str
 
 
-class PerformerResponse(BaseModel):
+class PerformerResponse(ApiModel):
     """Response model for a roster entry"""
 
     id: int
@@ -176,7 +180,7 @@ class PerformerResponse(BaseModel):
     is_active: bool
 
 
-class SungSongResponse(BaseModel):
+class SungSongResponse(ApiModel):
     """One song from a performer's history, with how often and when last."""
 
     song: SongSummary
@@ -233,10 +237,10 @@ class QueueOrderModeUpdateRequest(BaseModel):
     mode: str = Field(..., description="'append' or 'rotation'")
 
 
-class QueueOrderModeResponse(BaseModel):
+class QueueOrderModeResponse(ApiModel):
     """Response model for the current queue ordering mode"""
 
-    queue_order_mode: str
+    queue_order_mode: QueueOrderMode
 
 
 # ============================================================================

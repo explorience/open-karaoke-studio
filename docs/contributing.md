@@ -59,6 +59,35 @@ The backend tests run on PostgreSQL. They start a temporary server with `initdb`
 (installed with PostgreSQL) and delete it afterwards. To use a running server instead, set
 `TEST_DATABASE_URL` to one you can create databases on.
 
+## API types
+
+The backend's Pydantic models describe every response and WebSocket message once, and the
+frontend's types are generated from them:
+
+```mermaid
+flowchart LR
+    M["backend/app/schemas/<br/>+ route response models"] -->|export_api_schema.py| J["frontend/api-schema.json"]
+    J -->|openapi-typescript| T["frontend/src/types/api.gen.ts"]
+    T --> F["frontend and mobile"]
+```
+
+After changing a model or a route's response, regenerate and commit both files:
+
+```bash
+# from frontend/, with the backend venv active
+pnpm run types:api
+```
+
+- Never edit `api.gen.ts` by hand. Import from it, or from the file in `src/types/` that renames
+  a type.
+- A new route needs a response model, and a new socket message goes in `schemas/ws.py`.
+- Models the frontend reads extend `ApiModel`. A docstring under a field becomes its comment in
+  TypeScript.
+- Response fields are checked when they're sent, so a wrong one is a 500. For a string column that
+  may hold values the app no longer writes, use `stored(...)` instead of `Literal`.
+- `pytest` fails when `api-schema.json` is behind the models, and CI's `pnpm run types:check` when
+  `api.gen.ts` is behind the JSON.
+
 ## Where things are
 
 | Path | What's there |

@@ -1,22 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { KaraokeQueueItemWithSong } from "@/types/KaraokeQueue";
-import type { Song } from "@/types/Song";
+import { makeQueueItem } from "@/test/factories";
 import { findTurnItem } from "./turnItem";
 
-const item = (id: string): KaraokeQueueItemWithSong => ({
-  id,
-  songId: `song-${id}`,
-  singer: "Sarah",
-  position: Number(id),
-  addedAt: "2026-09-29T20:00:00Z",
-  song: { id: `song-${id}` } as Song,
-});
-
-const upcoming = [item("4"), item("7")];
+const upcoming = [makeQueueItem({ id: 4 }), makeQueueItem({ id: 7 })];
 
 describe("findTurnItem", () => {
   it("finds the queued turn's item", () => {
-    expect(findTurnItem({ kind: "queued", itemId: 7 }, upcoming)?.id).toBe("7");
+    expect(findTurnItem({ kind: "queued", itemId: 7 }, upcoming)?.id).toBe(7);
   });
 
   it("is null for an empty seat or an open turn", () => {

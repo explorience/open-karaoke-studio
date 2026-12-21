@@ -449,6 +449,9 @@ owns them.
 
 ### Message catalogue
 
+Every message is a model in [schemas/ws.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/schemas/ws.py), and the
+frontend's types are [generated from them](../contributing.md#api-types).
+
 Client → server ([`websocket_unified_session_endpoint`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/session_specific.py)):
 
 | Message | Gate | Effect |
@@ -456,7 +459,7 @@ Client → server ([`websocket_unified_session_endpoint`](https://github.com/spe
 | `authenticate {device_id, token?}` | must be first | Admits the connection if `device_id` is an active member of this live session, otherwise `auth_failed {reason: "not_a_member"}` and close 1008. A token sets `is_session_owner`; a bad one gets a non-fatal `auth_failed {reason}`. Answered by `session_connected`. Not handled after the first message. |
 | `authenticate {remote: true, token}` | must be first | The [Live page](#the-live-page): admits the host of this running session with owner rights and no device. Anyone else gets `auth_failed` and close 1008. |
 | `join_performance` | — | Replies `performance_state` with the session's in-memory state. |
-| `update_performance_control {control, value}` | control whitelist | Sets one of the mix/display controls (`PERFORMANCE_CONTROLS`: the three volumes, `lyrics_size`, `lyrics_offset`) and relays `control_updated` to the others. Any other key gets `permission_denied`. |
+| `update_performance_control {control, value}` | control whitelist | Sets one of the mix/display controls (`PerformanceControls`: the four volumes, `lyrics_size`, `lyrics_offset`) and relays `control_updated` to the others. Any other key, or a value of the wrong kind, gets `permission_denied` and isn't stored. |
 | `update_player_state {isPlaying, currentTime, duration}` | owner | Updates and persists, relays `performance_state`. The first report past 90% of the song logs it to `performance_history`. |
 | `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
 | `playback_restart` | owner | Relayed to the others. The stage starts the song over. Nothing is stored. |
@@ -475,7 +478,7 @@ Server → client, beyond the replies above:
 | `presence_updated {performers: [{performerId, connected, visible, onControls}]}` | `broadcast_presence_update`, on a presence change and when a socket closes | `presenceStore`, read by the stage's `OpenYourPhonePrompt` |
 | `lyrics_changed {song_id}` | `broadcast_lyrics_changed` ([ws/lyrics.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/lyrics.py)), from the lyrics options routes after a switch | `useLyricsSessionSync`, which invalidates `["songs", id]` and `["lyrics", id]` |
 | `lyrics_options_opened {mode}` / `lyrics_options_closed` | the relay above | `useLyricsSessionSync`, which opens or closes the stage's lyrics options panel |
-| `permission_denied {action, reason}` | host-only messages from a non-owner, a malformed `presence` | logged as an error by the service |
+| `permission_denied {action, reason}` | host-only messages from a non-owner, any malformed message | logged as an error by the service |
 
 ### Session isolation
 
@@ -837,7 +840,6 @@ rings.
 | What | Where | Note |
 |---|---|---|
 | The manager's own session registry: `sessions`, `create_session`, `find_session_by_*`, `join_session`/`leave_session`, `get_session_for_device`, its `generate_*` | [connection_manager.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/connection_manager.py) | Nothing calls `create_session`, so `manager.sessions` is always empty and `join_session`/`leave_session` are silent no-ops. Its `generate_display_code` has a different alphabet from the real one in `KaraokeSession`. |
-| `broadcast_queue_item_added` / `_removed` / `_reordered` | [ws/queue.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/queue.py) | Broadcast to a `karaoke_queue` room nobody joins. No callers. |
 | `POST /api/sessions` (plain create) and the store's `createSession` | `sessions.py`, `sessionStore.ts` | No frontend caller. Sessions are created only through `/my`. |
 | `PUT /reorder`, `POST /{id}/bump`, `POST /skip`, `useAddPerformer` | queue API, `useRoster.ts` | Implemented and tested, with no UI calling them yet. Bump is described in the plans as a host gesture. |
 | `WebsocketStatus`, `EndSessionButton`, `useSessionContext` | `features/session`, `hooks/` | Exported, never imported |
@@ -851,7 +853,7 @@ rings.
 | `test_sessions.py` | `/my` create/resume/reject/replace, end vs. leave, deactivate-not-delete, purge |
 | `test_karaoke_queue.py`, `test_karaoke_queue_scoping.py` | Queue CRUD and that a member can't reach another session's queue |
 | `integration/test_karaoke_queue_websockets.py` | Broadcasts stay in their session, playback state survives a reconnect, performance controls can't write playback state |
-| `integration/test_ws_host_authority.py` | Unprivileged start, owner vs. non-owner tokens, host-only messages, the grace period, the Live page's connection |
+| `integration/test_ws_host_authority.py` | Unprivileged start, owner vs. non-owner tokens, host-only messages, refused control values, the grace period, the Live page's connection |
 | `unit/test_ws/test_connection_manager.py` | Rooms and broadcast, including the dead registry, and presence per socket |
 | `integration/test_ws_presence.py` | Presence reports, acknowledgements, broadcasts by seat, malformed reports, disconnects |
 | `unit/test_utils/test_owner_tag.py` | The owner tag |

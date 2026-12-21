@@ -20,5 +20,5 @@ export function findTurnItem(
   upcoming: KaraokeQueueItemWithSong[],
 ): KaraokeQueueItemWithSong | null {
   if (turn.kind !== "queued") return null;
-  return upcoming.find((item) => Number(item.id) === turn.itemId) ?? null;
+  return upcoming.find((item) => item.id === turn.itemId) ?? null;
 }

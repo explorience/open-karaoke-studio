@@ -3,14 +3,9 @@
  * Parses LRC lyrics into timed lines and attaches word-level forced-alignment data.
  */
 
-export interface WordTimestamp {
-  word: string;
-  start: number; // seconds
-  end: number; // seconds
-  score?: number;
-  line_index: number; // originating LRC line index
-  guess?: boolean | null; // the AI's own word, where the lyrics page had none
-}
+import type { InstrumentalInterval, WordTimestamp } from "@/types/api.gen";
+
+export type { WordTimestamp, InstrumentalInterval };
 
 export interface LrcLine {
   timestamp: number; // milliseconds
@@ -18,16 +13,6 @@ export interface LrcLine {
   isBlank: boolean;
   sourceLineIndex: number; // original LRC source line index
   words?: WordTimestamp[]; // word-level timestamps from forced alignment
-}
-
-export interface InstrumentalInterval {
-  start: number; // seconds
-  end: number; // seconds
-  duration: number; // seconds
-  lead_in_start: number; // seconds
-  next_line_index: number;
-  confidence: number;
-  source: string;
 }
 
 export interface ParsedLrcData {

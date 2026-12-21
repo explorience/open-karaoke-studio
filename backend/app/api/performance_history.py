@@ -9,18 +9,19 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import ConfigDict
 from sqlalchemy.orm import Query as SAQuery
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_host
 from app.db.models import DbSong, KaraokeSession, PerformanceHistory, User
+from app.schemas.base import ApiModel
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/performance-history", tags=["performance-history"])
 
 
-class PerformanceHistoryItem(BaseModel):
+class PerformanceHistoryItem(ApiModel):
     id: int
     song_id: Optional[str]
     song_title: Optional[str]
@@ -32,14 +33,14 @@ class PerformanceHistoryItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class PerformanceHistoryResponse(BaseModel):
+class PerformanceHistoryResponse(ApiModel):
     items: List[PerformanceHistoryItem]
     total: int
     limit: int
     offset: int
 
 
-class AllPerformancesResponse(BaseModel):
+class AllPerformancesResponse(ApiModel):
     items: List[PerformanceHistoryItem]
 
 

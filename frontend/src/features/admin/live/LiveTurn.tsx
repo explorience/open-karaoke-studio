@@ -75,7 +75,7 @@ const LiveTurn: React.FC<LiveTurnProps> = ({
     removePerformer.isPending ||
     restorePerformer.isPending;
   const upName = turn.performerName ?? "nobody";
-  const song = upcoming.find((item) => Number(item.id) === turn.itemId)?.song;
+  const song = upcoming.find((item) => item.id === turn.itemId)?.song;
 
   const skip = () =>
     skipTurn.mutate(

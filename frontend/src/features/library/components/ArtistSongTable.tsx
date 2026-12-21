@@ -14,7 +14,7 @@ import { QueueSingerDialog } from "@/features/songs/components/song-card/QueueSi
 import { swatchTile } from "@/lib/swatch";
 import { cn } from "@/lib/utils";
 
-function formatDuration(seconds?: number): string {
+function formatDuration(seconds: number | null): string {
   if (!seconds) return "";
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);

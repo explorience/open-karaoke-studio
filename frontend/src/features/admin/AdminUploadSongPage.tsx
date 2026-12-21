@@ -7,8 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import FileUpload from "@/features/songs/components/upload/FileUpload";
 import { uploadFile } from "@/hooks/api/useApi";
+import type { SongFromUploadResponse } from "@/types/api.gen";
 
-type UploadResult = { songId: string; jobId: string; restarted: boolean };
+type UploadResult = SongFromUploadResponse;
 type UploadVariables = { file: File; title: string; artist: string };
 
 const isMp3 = (file: File) => file.name.toLowerCase().endsWith(".mp3");

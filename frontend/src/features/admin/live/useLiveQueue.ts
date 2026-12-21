@@ -15,9 +15,9 @@ export function canBeSung(item: KaraokeQueueItemWithSong): boolean {
 /** The upcoming songs' new order with one of them moved a place. */
 export function movedOrder(
   upcoming: KaraokeQueueItemWithSong[],
-  id: string,
+  id: number,
   step: 1 | -1,
-): { id: string; position: number }[] {
+): { id: number; position: number }[] {
   const ids = upcoming.map((item) => item.id);
   const from = ids.indexOf(id);
   const to = from + step;
@@ -70,11 +70,12 @@ export function useLiveQueue(sessionId: string) {
     /** Whose turn it is, as the TV's handoff screen shows it. */
     turn,
     isChanging: change.isPending,
-    play: (id: string) => change.mutate({ path: `${id}/play`, method: "post" }),
-    remove: (id: string) => change.mutate({ path: id, method: "delete" }),
-    singNext: (id: string) =>
+    play: (id: number) => change.mutate({ path: `${id}/play`, method: "post" }),
+    remove: (id: number) =>
+      change.mutate({ path: String(id), method: "delete" }),
+    singNext: (id: number) =>
       change.mutate({ path: `${id}/bump`, method: "post" }),
-    move: (id: string, step: 1 | -1) =>
+    move: (id: number, step: 1 | -1) =>
       change.mutate({
         path: "reorder",
         method: "put",

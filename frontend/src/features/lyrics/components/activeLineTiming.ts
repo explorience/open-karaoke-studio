@@ -53,7 +53,7 @@ const UNHEARD_SCORE = 0.1;
 const PACKED_STEP_SEC = 0.1;
 
 function isUnheard(word: WordTimestamp, threshold: number): boolean {
-  return word.score !== undefined && word.score < threshold;
+  return word.score != null && word.score < threshold;
 }
 
 /**

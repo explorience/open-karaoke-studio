@@ -11,12 +11,13 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_host
 from app.db.models import HostSettings, User
+from app.schemas.base import ApiModel
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/host-settings", tags=["host-settings"])
 
 
-class HostSettingsResponse(BaseModel):
+class HostSettingsResponse(ApiModel):
     session_duration_hours: float
 
 

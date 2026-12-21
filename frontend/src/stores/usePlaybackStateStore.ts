@@ -34,7 +34,7 @@ export interface PlaybackStateState {
   headphonesReady: boolean;
 
   // Actions
-  setSongId: (id: string, duration?: number, gainDb?: number) => void;
+  setSongId: (id: string, duration?: number, gainDb?: number | null) => void;
   load: () => Promise<void>;
   play: (volumes: {
     vocal: number;
@@ -381,7 +381,7 @@ export const usePlaybackStateStore = create<PlaybackStateState>((set, get) => {
     songEnded: false,
     headphonesReady: false,
 
-    setSongId: (id: string, duration?: number, gainDb?: number) => {
+    setSongId: (id: string, duration?: number, gainDb?: number | null) => {
       // Accept duration and normalization gain from the backend if available
       cancelFade();
       songDuration = duration;

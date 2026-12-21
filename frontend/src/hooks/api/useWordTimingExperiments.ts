@@ -1,72 +1,23 @@
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useApiMutation, useApiQuery } from "@/hooks/api/useApi";
-import type { WordTimestamp } from "@/utils/lrcParser";
+import type {
+  KeyLabel,
+  WordTimingExperiment,
+  WordTimingMoment,
+  WordTimingSongResponse,
+  WordTimingSongRow,
+} from "@/types/api.gen";
+
+export type { WordTimingExperiment, WordTimingSongRow, WordTimingMoment };
 
 /** Which timing followed the singing, by ear. */
-export type WordTimingAnswer =
-  | "b_right"
-  | "a_right"
-  | "both_wrong"
-  | "cant_tell";
+export type WordTimingAnswer = NonNullable<WordTimingMoment["answer"]>;
 
 /** One of an experiment's two timings. */
-export interface TimingSide {
-  /** The key its results are stored under. */
-  key: string;
-  label: string;
-}
+export type TimingSide = KeyLabel;
 
-export interface WordTimingExperiment {
-  id: string;
-  name: string;
-  description: string;
-  a: TimingSide;
-  b: TimingSide;
-  /** Kinds of test song, in the order to check them. */
-  groups: { key: string; label: string }[];
-}
-
-interface SideSummary {
-  /** Lines bad by the sweep's rules (crammed or a held last word). */
-  bad: number | null;
-  lines: number | null;
-  meanScore: number | null;
-}
-
-export interface WordTimingSongRow {
-  songId: string;
-  title: string;
-  artist: string;
-  group: string | null;
-  a: SideSummary;
-  b: SideSummary;
-  /** Lines whose timing differs enough to hear. */
-  moments: number;
-  answered: number;
-}
-
-/** A line whose two timings differ, with both sets of words. */
-export interface WordTimingMoment {
-  key: string;
-  lineIndex: number;
-  start: number;
-  end: number;
-  /** Average distance between the two timings' word starts; null when the
-   * two have different words. */
-  meanShift: number | null;
-  a: WordTimestamp[];
-  b: WordTimestamp[];
-  answer: WordTimingAnswer | null;
-}
-
-export interface WordTimingSong {
-  songId: string;
-  title: string;
-  artist: string;
-  group: string | null;
-  moments: WordTimingMoment[];
-}
+export type WordTimingSong = WordTimingSongResponse;
 
 const KEY = ["admin", "word-timing"] as const;
 

@@ -1,9 +1,5 @@
 import { useApiQuery } from "@/hooks/api/useApi";
-
-interface DemoStatusResponse {
-  /** Any demo pool account is seeded on this server. */
-  enabled: boolean;
-}
+import type { DemoStatusResponse } from "@/types/api.gen";
 
 /** Whether this server offers the live demo ("Try it live"). */
 export function useDemoStatus() {

@@ -25,14 +25,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-
-interface UserListItem {
-  id: number;
-  username: string;
-  display_name: string | null;
-  is_admin: boolean;
-  is_host: boolean;
-}
+import type { UserListItem } from "@/types/api.gen";
 
 interface NewUser {
   username: string;

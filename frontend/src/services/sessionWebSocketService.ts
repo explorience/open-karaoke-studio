@@ -10,97 +10,26 @@ import { useConnectionStore } from "@/stores/connectionStore";
 import { createLogger } from "@/lib/logger";
 import { socketUrl } from "@/lib/socketUrl";
 import { useAuthStore } from "@/stores/authStore";
-import type { PerformerPresence } from "@/types/Presence";
+import type {
+  OpenLyricsOptionsMessage,
+  SessionClientMessage,
+  SessionServerMessage,
+  UpdatePerformanceControlMessage,
+} from "@/types/api.gen";
+import type { MessageOfType } from "@/types/socketMessages";
 
 const logger = createLogger("websocket:session");
 
-interface QueueItem {
-  id: string;
-  songId: string;
-  singer: string;
-  /** The roster seat this song belongs to. */
-  performerId?: number | null;
-  position: number;
-  addedAt?: string;
-  song: {
-    id: string;
-    title: string;
-    artist: string;
-    album?: string;
-    duration?: number;
-    syncedLyrics?: string;
-    plainLyrics?: string;
-  };
-}
+/** Every message the server sends, by its `type`. */
+type SessionEvent<T extends SessionServerMessage["type"]> = MessageOfType<
+  SessionServerMessage,
+  T
+>;
 
-interface PerformanceState {
-  vocal_volume: number;
-  instrumental_volume: number;
-  lyrics_size: "small" | "medium" | "large";
-  lyrics_offset: number;
-  current_time: number;
-  duration: number;
-  is_playing: boolean;
-  current_song_id?: string | null;
-  is_ready?: boolean;
-}
-
-type ControlValue = number | string | boolean | null;
-
-interface SessionWebSocketEvents {
-  // Session connection events
-  session_connected: (data: {
-    session_id: string;
-    device_id: string;
-    is_session_owner: boolean;
-    performance_state: PerformanceState;
-    /** Same shape as `presence_updated.performers`. */
-    presence?: PerformerPresence[];
-  }) => void;
-  session_error: (data: { error: string }) => void;
-  session_ended: (data: { reason: string }) => void;
-
-  // Authentication events
-  auth_failed: (data: { reason: string }) => void;
-  permission_denied: (data: { action: string; reason: string }) => void;
-
-  // Performance control events
-  performance_state: (data: { state: PerformanceState }) => void;
-  control_updated: (data: { control: string; value: ControlValue }) => void;
-  playback_play: () => void;
-  playback_pause: () => void;
-  /** The host's Live page asked the stage to start the song over. */
-  playback_restart: () => void;
-  song_loaded: (data: { state: PerformanceState }) => void;
-  song_ready: (data: { state: PerformanceState }) => void;
-
-  // Queue events
-  queue_joined: (data: { room: string }) => void;
-  queue_updated: (data: {
-    current?: QueueItem | null;
-    upcoming?: QueueItem[];
-    items?: QueueItem[];
-    trigger?: string;
-  }) => void;
-  // Someone joined, left, or came back - the roster list is stale.
-  roster_updated: (data: { name: string }) => void;
-
-  // Presence events
-  /** Whose phones are open, per roster seat with a phone linked. Room-wide. */
-  presence_updated: (data: { performers: PerformerPresence[] }) => void;
-  /** Reply to this device's own `presence` report: which seat it is. */
-  presence_acknowledged: (data: { performer_id: number | null }) => void;
-
-  // Lyrics events
-  /** A song shows other lyrics now (someone picked another option). */
-  lyrics_changed: (data: { song_id: string }) => void;
-  /** Someone asked the TV to open the lyrics options panel in this mode. */
-  lyrics_options_opened: (data: { mode: LyricsOptionsMode }) => void;
-  lyrics_options_closed: () => void;
-}
+type ControlValue = UpdatePerformanceControlMessage["value"];
 
 /** "words": options with other words. "timing": the same words timed other ways. */
-export type LyricsOptionsMode = "words" | "timing";
+export type LyricsOptionsMode = OpenLyricsOptionsMessage["mode"];
 
 /** What this page reports about itself. See setPresence. */
 export interface PagePresence {
@@ -110,32 +39,12 @@ export interface PagePresence {
   onControls: boolean;
 }
 
-type EventData =
-  | PerformanceState
-  | { error: string }
-  | { room: string }
-  | {
-      current?: QueueItem | null;
-      upcoming?: QueueItem[];
-      items?: QueueItem[];
-      trigger?: string;
-    }
-  | { control: string; value: ControlValue }
-  | { reason: string }
-  | { action: string; reason: string }
-  | { name: string }
-  | { performers: PerformerPresence[] }
-  | { performer_id: number | null }
-  | { song_id: string }
-  | { mode: LyricsOptionsMode }
-  | undefined;
-
 const sessionSocketUrl = (sessionId: string) =>
   socketUrl(`/ws/session/${sessionId}`);
 
 class SessionWebSocketService {
   private websocket: WebSocket | null = null;
-  private listeners: Map<string, Set<(data: EventData) => void>> = new Map();
+  private listeners: Map<string, Set<(data: never) => void>> = new Map();
   private isConnected = false;
   private reconnectAttempts = 0;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -242,7 +151,7 @@ class SessionWebSocketService {
     socket.onmessage = (event) => {
       if (isStale()) return;
       try {
-        const data = JSON.parse(event.data);
+        const data: SessionServerMessage = JSON.parse(event.data);
         logger.debug("Unified session WebSocket received:", data);
 
         // Hydrate the ephemeral WebSocket device ID from the server's greeting
@@ -265,7 +174,7 @@ class SessionWebSocketService {
         }
 
         // Emit the event to all registered listeners
-        this.emit(data.type, data);
+        this.emit(data);
       } catch (error) {
         logger.error("Error parsing unified session WebSocket message:", error);
       }
@@ -297,7 +206,7 @@ class SessionWebSocketService {
     }, delay);
   }
 
-  private send(message: Record<string, unknown>) {
+  private send(message: SessionClientMessage) {
     if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
       this.websocket.send(JSON.stringify(message));
     } else {
@@ -307,12 +216,13 @@ class SessionWebSocketService {
     }
   }
 
-  private emit(eventName: string, data: EventData) {
+  private emit(data: SessionServerMessage) {
+    const eventName = data.type;
     const eventListeners = this.listeners.get(eventName);
     if (eventListeners) {
       eventListeners.forEach((listener) => {
         try {
-          listener(data);
+          (listener as (data: SessionServerMessage) => void)(data);
         } catch (error) {
           logger.error(
             `Error in unified session ${eventName} listener:`,
@@ -326,15 +236,14 @@ class SessionWebSocketService {
   /**
    * Add an event listener for session events
    */
-  on<T extends keyof SessionWebSocketEvents>(
+  on<T extends SessionServerMessage["type"]>(
     event: T,
-    listener: SessionWebSocketEvents[T],
+    listener: (data: SessionEvent<T>) => void,
   ) {
     if (!this.listeners.has(event)) {
       this.listeners.set(event, new Set());
     }
-    // Cast the listener to match our storage type
-    this.listeners.get(event)!.add(listener as (data: EventData) => void);
+    this.listeners.get(event)!.add(listener);
 
     // Return cleanup function
     return () => {
@@ -345,13 +254,13 @@ class SessionWebSocketService {
   /**
    * Remove an event listener
    */
-  off<T extends keyof SessionWebSocketEvents>(
+  off<T extends SessionServerMessage["type"]>(
     event: T,
-    listener: SessionWebSocketEvents[T],
+    listener: (data: SessionEvent<T>) => void,
   ) {
     const eventListeners = this.listeners.get(event);
     if (eventListeners) {
-      eventListeners.delete(listener as (data: EventData) => void);
+      eventListeners.delete(listener);
       if (eventListeners.size === 0) {
         this.listeners.delete(event);
       }
@@ -421,7 +330,10 @@ class SessionWebSocketService {
   /**
    * Update performance control (volume, lyrics, etc.)
    */
-  updatePerformanceControl(control: string, value: ControlValue) {
+  updatePerformanceControl(
+    control: UpdatePerformanceControlMessage["control"],
+    value: ControlValue,
+  ) {
     this.send({
       type: "update_performance_control",
       control,

@@ -3,7 +3,7 @@ FastAPI router for YouTube search and download endpoints.
 """
 
 import logging
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -18,6 +18,8 @@ from app.api.dependencies import (
 )
 from app.exceptions import NetworkError, ServiceError, ValidationError
 from app.limiter import limiter
+from app.schemas.base import ApiModel
+from app.schemas.youtube import LibraryEntry
 from app.services.demo_service import enforce_demo_download_quota
 from app.services.song_intake_service import (
     attach_library_entries,
@@ -100,20 +102,40 @@ class YouTubeDownloadRequest(BaseModel):
         return v
 
 
-class YouTubeSearchResponse(BaseModel):
+class YouTubeSearchResult(ApiModel):
+    """One video in a YouTube search."""
+
+    id: Optional[str] = None
+    title: Optional[str] = None
+    url: str
+    channel: Optional[str] = None
+    channelId: Optional[str] = None
+    thumbnail: Optional[str] = None
+    duration: Optional[float] = None
+    """Seconds; null for a live stream"""
+    library: Optional[LibraryEntry] = None
+
+
+class YouTubeSearchResponse(ApiModel):
     """Response model for YouTube search results."""
 
     success: bool
     message: str
-    data: list
+    data: List[YouTubeSearchResult]
 
 
-class YouTubeDownloadResponse(BaseModel):
+class YouTubeDownloadJob(ApiModel):
+    jobId: str
+    status: Literal["pending"]
+    message: str
+
+
+class YouTubeDownloadResponse(ApiModel):
     """Response model for YouTube download initiation."""
 
     success: bool
     message: str
-    data: dict
+    data: YouTubeDownloadJob
 
 
 def _attach_library(db: Session, results: list[dict]) -> None:
@@ -183,7 +205,7 @@ def search_youtube(
         )
 
 
-@router.get("/preview/{video_id}")
+@router.get("/preview/{video_id}", response_class=RedirectResponse)
 @limiter.limit("30/minute")
 def preview_youtube(
     request: Request,

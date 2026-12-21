@@ -1,6 +1,7 @@
 import { apiFetch } from "@/lib/apiFetch";
 import { createLogger } from "@/lib/logger";
 import { useAuthStore } from "@/stores/authStore";
+import type { SessionPlaylistResponse } from "@/types/api.gen";
 
 const logger = createLogger("service:api");
 
@@ -70,17 +71,9 @@ export async function apiRequest<T>(
 
 // --- Session Playlist ---
 
-export type PlaylistStatus = "pending" | "processing" | "ready" | "failed";
+export type PlaylistStatus = SessionPlaylistResponse["status"];
 
-export interface SessionPlaylistStatus {
-  status: PlaylistStatus;
-  youtube_music_url?: string;
-  youtube_music_playlist_id?: string;
-  song_count: number;
-  error_message?: string;
-  created_at: string;
-  completed_at?: string;
-}
+export type SessionPlaylistStatus = SessionPlaylistResponse;
 
 export async function generateSessionPlaylist(
   sessionId: string,

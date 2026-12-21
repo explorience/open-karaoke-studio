@@ -59,8 +59,8 @@ interface StageShellProps {
   songId: string;
   current?: KaraokeQueueItemWithSong | null;
   upcoming: KaraokeQueueItemWithSong[];
-  onPlayFromQueue: (id: string) => void;
-  onRemoveFromQueue: (id: string) => void;
+  onPlayFromQueue: (id: number) => void;
+  onRemoveFromQueue: (id: number) => void;
   /** Whose turn it is, computed by the server. The handoff screen renders it. */
   turn: SessionTurn;
 }

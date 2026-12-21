@@ -6,33 +6,13 @@ import { createLogger } from "@/lib/logger";
 import { guestWindow } from "@/lib/guestWindow";
 import { useAuthStore } from "./authStore";
 import { generateSessionPlaylist } from "@/services/api";
+import type { DeviceInfo, SessionResponse } from "@/types/api.gen";
 
 const logger = createLogger("store:session");
 
-interface ConnectedDevice {
-  device_id: string;
-  device_type: string;
-  joined_at: string;
-  is_self: boolean;
-  display_name: string | null; // Add display_name to connected devices
-}
+type ConnectedDevice = DeviceInfo;
 
-interface SessionInfo {
-  session_id: string;
-  display_code: string;
-  is_host: boolean;
-  device_type: string;
-  device_count: number;
-  connected_devices: ConnectedDevice[];
-  created_at: string;
-  expires_at: string;
-  is_active: boolean;
-  queue_order_mode: string;
-  /** Hosted by a demo pool account: a guest who joins goes straight to adding a song. */
-  is_demo: boolean;
-  /** Matches `owner_tag` on this session's jobs; the jobs feed never sends the code. */
-  owner_tag?: string | null;
-}
+type SessionInfo = SessionResponse;
 
 /** Setup a host picks before the night starts. See CreateSessionScreen. */
 export interface HostSessionSetup {

@@ -1,27 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiSend, useApiMutation, useApiQuery } from "@/hooks/api/useApi";
+import type {
+  LyricsFeedbackRequest,
+  SongLyricsFeedbackResponse,
+} from "@/types/api.gen";
 
 /** An answer to "How were the lyrics?" after a song. */
-export type LyricsRating = "spot_on" | "a_bit_off" | "way_off";
+export type LyricsRating = LyricsFeedbackRequest["rating"];
 
 /** Every answer about one song, for the admin list. */
-export interface SongLyricsFeedback {
-  songId: string;
-  title: string | null;
-  artist: string | null;
-  /** Answers about the lyrics and word timings the song shows now. */
-  spotOn: number;
-  aBitOff: number;
-  wayOff: number;
-  /** Answers about lyrics or timings that have since been replaced. */
-  earlier: number;
-  plays: number;
-  lastAnsweredAt: string | null;
-  /** Where the word timings on screen came from ("lrclib:1", "asr:whisperx"). */
-  lyricsSource: string | null;
-  lyricsHandPicked: boolean;
-}
+export type SongLyricsFeedback = SongLyricsFeedbackResponse;
 
 const FEEDBACK_KEY = ["lyrics", "feedback"] as const;
 
