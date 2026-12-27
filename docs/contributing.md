@@ -17,7 +17,7 @@ cp .env.example .env    # set JWT_SECRET_KEY, SECRET_KEY, ADMIN_USERNAME, ADMIN_
 cd backend
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements-dev.txt
-alembic upgrade head
+python scripts/init_db.py
 cd ../frontend && pnpm install && cd ..
 
 ./scripts/dev-tmux.sh   # API, frontend and Celery worker, one tmux pane each
