@@ -88,9 +88,10 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg libsndfile1
 
       # Install CPU torch FIRST so the requirements files don't pull CUDA builds.
-      # Keep the version in step with backend/Dockerfile.
+      # Keep the version in step with backend/Dockerfile. torchvision has to be a CPU
+      # build too: next to CPU torch, PyPI's fails to import and takes transformers with it.
       - name: Install CPU-only PyTorch
-        run: pip install --no-cache-dir torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+        run: pip install --no-cache-dir torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install Python dependencies
         run: pip install --no-cache-dir -r requirements-dev.txt -c requirements.lock
