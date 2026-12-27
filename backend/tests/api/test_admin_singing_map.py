@@ -3,7 +3,11 @@
 import json
 from unittest.mock import patch
 
+import pytest
+
 from app.db.models import DbSong
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 LRC = "[00:10.00] First line\n[00:30.00] Second line"
 MAP = {

@@ -234,7 +234,7 @@ POST /api/lyrics/songs/{song_id}/align-db?language=en&source=plain
 Every copy of a song's lyrics a search found, kept so the best can be shown and anyone in the
 session can switch; see [Lyrics System § Lyrics options](/domains/lyrics-system#lyrics-options).
 Host or session member. A switch is saved for the song (it becomes hand-picked) and sends
-`lyrics_changed` to the requester's session.
+`lyrics_changed` to the requester's session (for a host with no device in one, the session they're running).
 
 ### List a Song's Options
 
@@ -269,7 +269,7 @@ Options that can go on screen, most confident first (dropped and rejected ones a
 
 `lrc` is the LRC to show (for an untimed synced option, its own line times); `shiftedLrc` the
 same moved by a whole-song shift that lined it up better (`shift` seconds). `plain` is set for
-plain options.
+plain options. Lyrics from a web page are labelled with its site ("Found on genius.com").
 
 ### Use an Option
 
@@ -301,6 +301,16 @@ Switches to the next timed synced option by confidence, wrapping round (plain an
 only when nothing else is left). Answers like Use an Option, or `{ "none": true }` when the song
 has no other option.
 
+### Redo AI Lyrics
+
+```http
+POST /api/lyrics/songs/{song_id}/redo
+```
+
+Admin only. Transcribes a song with AI lyrics again in the background. `202` when queued; `409` when
+the song doesn't have AI lyrics, its vocals are missing, or its lyrics are already being worked on. See
+[Lyrics System § Redo AI lyrics](/domains/lyrics-system#redo-ai-lyrics).
+
 ---
 
 ## Lyrics Reports
@@ -324,6 +334,9 @@ Account or session-member credential.
 merged per song, kind and lyrics text: reporting again bumps `reportCount`. A `words` report on
 hand-picked lyrics clears `lyrics_hand_picked_at`, so other sources may replace them. When the song
 has a vocals stem, alignment is queued.
+
+`wrong_option_ids` (optional, only used with `words`) lists other [lyrics options](/domains/lyrics-system)
+of the song that are wrong too. Each gets a `words` report of its own, so the fix doesn't pick it.
 
 ```json
 {
@@ -582,7 +595,7 @@ GET /api/lyrics/batch/align
 
 ### Run Batch Alignment
 
-Runs go through the `lyrics_alignment` batch job (modes `missing`, `repair`, `all`, `retime`, `options`): see [Admin API](admin.md).
+Runs go through the `lyrics_alignment` batch job (modes `missing`, `repair`, `all`, `retime`, `retime_old`, `options`): see [Admin API](admin.md).
 
 ---
 

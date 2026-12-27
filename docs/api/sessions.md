@@ -145,6 +145,10 @@ POST /api/sessions/join-by-code
 
 Session info including the minted `device_id` for this device. Save it — `X-Session-ID` + `X-Device-ID` headers authenticate session-member requests.
 
+With a `display_name`, the name joins the rotation (or rejoins it at the end of the circle), and
+the session's room gets `roster_updated` and `queue_updated`, so the TV's "Who's here" list and
+rotation ribbon show the new name straight away.
+
 #### Error Responses
 
 - `400 Bad Request` — Invalid code or device type

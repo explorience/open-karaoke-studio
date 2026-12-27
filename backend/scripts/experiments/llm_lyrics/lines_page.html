@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Compare line breaks</title>
+<style>
+  body { background:#14131a; color:#eceaf2; font:17px/1.4 system-ui,sans-serif; margin:0 auto; max-width:1500px; padding:24px 20px 110px }
+  h1 { font-size:24px; margin:0 0 4px } h2 { font-size:20px; margin:0 }
+  p { color:#b5b1c2; margin:4px 0 }
+  nav { display:flex; flex-wrap:wrap; gap:8px; margin:18px 0 }
+  button { font:inherit; color:#eceaf2; background:#35313f; border:0; border-radius:7px; padding:8px 14px; cursor:pointer }
+  button:hover { background:#474254 } button:focus-visible, input:focus-visible { outline:2px solid #fff }
+  nav button.done::after { content:" ✓"; color:#7fd6a4 }
+  nav button[aria-current=true] { background:#6a4fd0 }
+  .pick[aria-pressed=true] { background:#2f7d55 }
+  .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); column-gap:14px }
+  .head { position:sticky; top:0; z-index:1; background:#14131a; padding:12px 0 8px; display:flex; justify-content:space-between; align-items:center; font-weight:600 }
+  .cell { padding:3px 0; border-top:1px solid #2b2836 }
+  .cell.differs { background:#201e29 }
+  .line { display:block; width:100%; text-align:left; background:none; padding:4px 10px; border-radius:6px; color:#a8a4b6 }
+  .differs .line { color:#fff }
+  .line.now { background:#57478f; color:#fff }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:18px }
+  input { font:inherit; flex:1; min-width:200px; background:#14131a; color:#eceaf2; border:1px solid #474254; border-radius:7px; padding:8px }
+  footer { position:fixed; inset:auto 0 0; background:#201e29; border-top:1px solid #474254; padding:10px 20px; display:flex; gap:16px; align-items:center }
+  audio { flex:1; height:36px }
+</style>
+<h1>Which lines are easiest to sing from?</h1>
+<p>Click any line to play from there. Lighter rows are where the three differ. 1, 2 and 3 are shuffled for every song.</p>
+<p>The words are the AI's, mistakes included. All three columns have the same words, so judge only where the lines break. Answers save as you go.</p>
+<nav></nav>
+<main></main>
+<footer><audio controls preload="none"></audio><span id="saved" role="status"></span></footer>
+<script type="module">
+const songs = await (await fetch("/songs")).json();
+const answers = await (await fetch("/answers")).json();
+const audio = document.querySelector("audio"), main = document.querySelector("main"), nav = document.querySelector("nav");
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+let shown = [], timer;
+function save() {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const r = await fetch("/answers", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(answers) }).catch(() => null);
+    document.getElementById("saved").textContent = r?.ok ? "Saved" : "Not saved: is the page's server running?";
+  }, 300);
+}
+function open(song) {
+  audio.pause();
+  audio.src = "/audio/" + song.id;
+  main.replaceChildren();
+  shown = [];
+  main.append(el("h2", "", song.title), el("p", "", song.artist + (song.target ? " · really has AI lyrics in the app" : "")));
+  const grid = el("div", "grid"), picks = [];
+  const choose = (value, label, cls) => {
+    const b = el("button", "pick " + (cls || ""), label);
+    b.onclick = () => { (answers[song.id] ??= {}).pick = value; draw(); save(); };
+    picks.push([b, value]);
+    return b;
+  };
+  for (const n of [1, 2, 3]) { const h = el("div", "head"); h.append(el("span", "", String(n)), choose(n, "Best")); grid.append(h); }
+  for (const block of song.blocks)
+    for (const lines of block.columns) {
+      const cell = el("div", "cell" + (block.differs ? " differs" : ""));
+      for (const l of lines) {
+        const b = el("button", "line", l.text);
+        b.onclick = () => { audio.currentTime = Math.max(0, l.start - 0.4); audio.play(); };
+        shown.push([b, l]);
+        cell.append(b);
+      }
+      grid.append(cell);
+    }
+  const row = el("div", "row"), note = el("input");
+  note.placeholder = "Anything odd you noticed (optional)";
+  note.setAttribute("aria-label", note.placeholder);
+  note.value = answers[song.id]?.note || "";
+  note.oninput = () => { (answers[song.id] ??= {}).note = note.value; save(); };
+  row.append(choose("same", "No real difference"), note);
+  main.append(grid, row);
+  function draw() {
+    picks.forEach(([b, v]) => b.setAttribute("aria-pressed", answers[song.id]?.pick === v));
+    [...nav.children].forEach((b, i) => { b.classList.toggle("done", !!answers[songs[i].id]?.pick); b.setAttribute("aria-current", songs[i] === song); });
+  }
+  draw();
+}
+for (const s of songs) { const b = el("button", "", s.title); b.onclick = () => { open(s); scrollTo(0, 0); }; nav.append(b); }
+open(songs[0]);
+(function tick() {
+  const t = audio.currentTime;
+  for (const [b, l] of shown) b.classList.toggle("now", t > 0 && t >= l.start - 0.05 && t < l.until - 0.05);
+  requestAnimationFrame(tick);
+})();
+</script>
+</html>

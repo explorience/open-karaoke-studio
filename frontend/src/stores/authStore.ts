@@ -4,6 +4,7 @@ import { persist, createJSONStorage } from "zustand/middleware";
 import { toast } from "sonner";
 import { createLogger } from "@/lib/logger";
 import { guestWindow } from "@/lib/guestWindow";
+import type { LoginResponse } from "@/types/api.gen";
 
 const logger = createLogger("store:auth");
 
@@ -15,16 +16,6 @@ interface AuthUser {
   /** A demo pool account: this browser is running the public live demo.
    * Absent on a store persisted before the flag existed. */
   isDemo?: boolean;
-}
-
-/** What /api/users/login and /api/demo/start both return. */
-interface LoginResponse {
-  id: string;
-  display_name: string | null;
-  token: string;
-  is_admin: boolean;
-  is_host?: boolean;
-  is_demo?: boolean;
 }
 
 /** A failed demo start, keeping the status so the page can explain it

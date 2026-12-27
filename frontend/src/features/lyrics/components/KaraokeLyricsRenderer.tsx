@@ -459,11 +459,13 @@ const LyricLine = React.memo(function LyricLine({
   const opacity = isActive ? "opacity-100" : "opacity-50";
   const weight = isActive ? "font-bold" : "font-normal";
   const shadow = isActive ? "text-shadow" : "";
+  // Italics say the line is the AI's guess; LyricsDisplay explains it.
+  const slant = line.words?.some((word) => word.guess) ? "italic" : "";
 
   return (
     <div
       ref={setRef}
-      className={`group relative py-2 px-4 transition-[text-shadow] duration-300 ${fontSize} ${weight} ${shadow} text-foreground`}
+      className={`group relative py-2 px-4 transition-[text-shadow] duration-300 ${fontSize} ${weight} ${shadow} ${slant} text-foreground`}
       role={isActive ? "status" : undefined}
       aria-live={isActive ? "polite" : undefined}
     >

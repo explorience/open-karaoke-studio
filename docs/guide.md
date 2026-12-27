@@ -128,6 +128,10 @@ CELERY_BROKER_URL=redis://localhost:6379/0
 # Docker: public docs site for the guided tour's "how this works" links (hidden when unset).
 # Also a frontend build arg.
 # VITE_DOCS_URL=https://example.com/docs/
+
+# Docker: the site's public address, for link previews (LinkedIn, Slack...):
+# og:image must be a full URL. Also a frontend build arg.
+# VITE_PUBLIC_URL=https://karaoke.example.com
 ```
 
 For running it with Docker, behind your own reverse proxy, and how the API reads visitors'

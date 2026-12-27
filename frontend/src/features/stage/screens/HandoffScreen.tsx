@@ -80,7 +80,7 @@ interface HandoffScreenProps {
   turn: SessionTurn;
   roster: SessionPerformer[];
   /** Start a queue item playing - the same handler the queue rail uses. */
-  onPlayFromQueue: (id: string) => void;
+  onPlayFromQueue: (id: number) => void;
 }
 
 const HandoffScreen: React.FC<HandoffScreenProps> = ({
@@ -236,7 +236,7 @@ const HandoffScreen: React.FC<HandoffScreenProps> = ({
             .slice(0, 3)
             .map((p) => ({ performerId: p.id, name: p.name }))
         : upcoming
-            .filter((item) => Number(item.id) !== turn.itemId)
+            .filter((item) => item.id !== turn.itemId)
             .slice(0, 3)
             .map((item) => ({
               performerId: item.performerId,
@@ -534,7 +534,7 @@ const HandoffScreen: React.FC<HandoffScreenProps> = ({
 
           {current?.song &&
             (current.song.syncedLyrics || current.song.plainLyrics) && (
-              <LyricsFeedbackRow queueItemId={Number(current.id)} />
+              <LyricsFeedbackRow queueItemId={current.id} />
             )}
         </div>
       )}

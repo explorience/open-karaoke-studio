@@ -5,13 +5,15 @@ Handles WebSocket connections, session management, and room-based broadcasting
 for the FastAPI WebSocket implementation.
 """
 
-import json
 import logging
 import secrets
 from datetime import datetime, timedelta
 from typing import Dict, List, NamedTuple, Optional
 
 from fastapi import WebSocket
+from pydantic import BaseModel
+
+from app.schemas.ws import SessionEndedMessage
 
 logger = logging.getLogger(__name__)
 
@@ -86,11 +88,8 @@ class SessionConnectionManager:
                     self.leave_session(device_id, session["session_id"])
                     break
 
-    async def send_personal_message(self, message: dict, websocket: WebSocket):
-        await websocket.send_text(json.dumps(message))
-
     async def broadcast_to_room(
-        self, room: str, message: dict, exclude: Optional[WebSocket] = None
+        self, room: str, message: BaseModel, exclude: Optional[WebSocket] = None
     ):
         if room in self.rooms:
             room_size = len(self.rooms[room])
@@ -98,12 +97,13 @@ class SessionConnectionManager:
                 "🔊 Broadcasting to room '%s' with %d clients", room, room_size
             )
             disconnected = []
+            text = message.model_dump_json()
             for connection in self.rooms[room]:
                 if connection == exclude:
                     logger.debug("  ⏭️ Skipping sender %d", id(connection))
                     continue  # Skip the excluded connection
                 try:
-                    await connection.send_text(json.dumps(message))
+                    await connection.send_text(text)
                     logger.debug("  ✅ Sent to client %d", id(connection))
                 except Exception as e:
                     logger.error(
@@ -339,7 +339,7 @@ class SessionConnectionManager:
 
             # Send final message before closing
             await self.broadcast_to_room(
-                session_room, {"type": "session_ended", "reason": reason}
+                session_room, SessionEndedMessage(reason=reason)
             )
 
             # Force close all connections

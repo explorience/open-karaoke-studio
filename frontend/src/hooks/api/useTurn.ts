@@ -13,6 +13,7 @@ import { apiFetch } from "@/lib/apiFetch";
 import { useMutation } from "@tanstack/react-query";
 import { getAuthHeaders } from "./useApi";
 import type { SessionPerformer } from "@/types/SessionPerformer";
+import type { RemovedPerformerResponse } from "@/types/api.gen";
 
 /** The turn the caller believed it was acting on. */
 interface ExpectedTurn {
@@ -34,9 +35,7 @@ export interface RestorePerformerVariables {
 }
 
 /** A removed performer, plus whose turn it is now - what the undo sends back. */
-export interface RemovedPerformer extends SessionPerformer {
-  holder_id: number | null;
-}
+export type RemovedPerformer = RemovedPerformerResponse;
 
 /** Raised for a 409 so callers can tell "someone beat me to it" from a real failure. */
 export class TurnMovedOnError extends Error {

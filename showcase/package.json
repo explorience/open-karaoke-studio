@@ -6,7 +6,8 @@
   "scripts": {
     "studio": "remotion studio",
     "render": "remotion render src/index.ts Showcase out/showcase.mp4",
-    "render:shot": "remotion render src/index.ts"
+    "render:shot": "remotion render src/index.ts",
+    "render:card": "remotion still src/index.ts LinkCard ../frontend/public/og-image.png"
   },
   "packageManager": "pnpm@10.9.0",
   "dependencies": {

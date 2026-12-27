@@ -8,6 +8,8 @@ mid-song, and append mode being unaffected by any of it.
 
 from datetime import timedelta
 
+import pytest
+
 from app.db.models import (
     DbSong,
     KaraokeQueueItem,
@@ -27,6 +29,8 @@ from app.services.turn_service import (
     serialize_turn,
 )
 from app.utils.clock import utc_now
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 HOST_USER_ID = 1
 
@@ -251,9 +255,10 @@ def test_solo_singer_comes_straight_back_round(db):
     assert turn.performer.id == spencer.id
 
 
-def test_playing_out_of_order_moves_the_turn_past_the_singer(db):
+def test_playing_out_of_order_seats_the_singer_ahead_of_the_holder(db):
     """From the queue rail, the host plays Patrick's song while it's Spencer's
-    turn. Patrick has had his turn, so Sarah is next; Spencer and Dan wait."""
+    turn. Patrick has taken his turn early: he's seated just ahead of Spencer,
+    who is still up, and nobody else waits more than that one song."""
     session = _make_session(db)
     _make_song(db)
     spencer, dan, patrick, sarah = _people(db, "Spencer", "Dan", "Patrick", "Sarah")
@@ -267,7 +272,8 @@ def test_playing_out_of_order_moves_the_turn_past_the_singer(db):
     )
     _play(db, session, patricks)
 
-    assert _singers(db, session, 3) == ["Sarah", "Spencer", "Dan"]
+    assert _holder(db).id == spencer.id
+    assert _singers(db, session, 3) == ["Spencer", "Dan", "Sarah"]
     turn = compute_turn(db, "AAAA")
     assert turn.kind == KIND_EMPTY_SEAT
     assert turn.performer.id == patrick.id

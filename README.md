@@ -41,7 +41,8 @@ It's self-hosted, and built for a living room of 5–10 people, not a stadium.
 - **Themes:** Cyberpunk, Retro, Vintage and Catppuccin.
 
 There's also an Android TV app ([`tv-app/`](tv-app/)) that runs the stage full screen on an
-NVIDIA Shield, driven by its remote.
+NVIDIA Shield, driven by its remote. Guests can use their phone's browser, or the phone app in
+[`mobile/`](mobile/), which runs in Expo Go.
 
 ## How it works
 

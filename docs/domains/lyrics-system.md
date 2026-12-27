@@ -176,7 +176,7 @@ Reading it by layer:
   "lyrics_attempt": 1,
   "offset_applied": -3.5,
   "retimed_from": "plain", "retimed_by": "asr:whisperx", "retime_match_ratio": 0.83,
-  "fallback_reason": "no_candidates", "asr_provider": "whisperx", "asr_model": "small"
+  "fallback_reason": "no_candidates", "asr_provider": "whisperx", "asr_model": "large-v3-turbo"
 }
 ```
 
@@ -208,6 +208,7 @@ honest version:
 | `POST /api/lyrics/songs/{id}/line-fixes` and `DELETE /api/lyrics/line-fixes/{id}` | up to a few lines in a row of S, and their twins in P | only those lines' words (kept words keep their times, new ones take the replaced words' time) | ❌ | ❌, `align_lyrics_words` times just the new words | kept: one fixed line doesn't mean the rest were checked |
 | `prefetch_song_lyrics` / start of `align_song_lyrics` | P or S, **only if empty** | when it writes S | ❌ | — | cleared when it writes |
 | `align_song_lyrics` success paths | S (always the aligned text) + W; P on re-time/ASR | — | ❌ | — | ASR fallback sets it. Alignment, offset correction and re-time clear it, unless the candidate is the stored text (`db:*`) being timed again |
+| `redo_song_lyrics` ([Redo AI lyrics](#redo-ai-lyrics)), waiting song only | S + W, and P when it was the old transcript | — (replaces it) | ❌ | ❌ | kept |
 | Long-line split job | S + W (+ P) | — | ❌ | — | kept |
 
 The "clear W whenever P or S changes" rule is written out by hand in each of these handlers. There
@@ -278,7 +279,7 @@ screen; the song's lyrics columns stay the copy everything reads.
 
 ```mermaid
 flowchart LR
-    Search["find_options<br/><i>every source in parallel</i>"] --> Clean["clean: credit lines out,<br/>exact repeats merged"]
+    Search["find_options<br/><i>every source in parallel</i>"] --> Clean["clean: credit lines out,<br/>repeated lines written out,<br/>exact repeats merged"]
     Clean --> Found["found step<br/><i>source, synced, length vs our audio</i>"]
     Found -->|wrong length, too short,<br/>rejected words| Dropped["dropped / rejected<br/><i>kept, never shown</i>"]
     Found --> Timed["timed step<br/><i>alignment score, whole-song shift</i>"]
@@ -287,7 +288,8 @@ flowchart LR
 ```
 
 **Sources** ([lyrics_options.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_options.py)),
-asked in parallel with a 25 s limit; one that fails or is slow is logged and left out:
+asked in parallel with a 25 s limit (all but the web); one that fails or is slow is logged and
+left out:
 
 | Source | How it's found | Gives |
 |---|---|---|
@@ -295,6 +297,7 @@ asked in parallel with a 25 s limit; one that fails or is slow is logged and lef
 | LRCLIB | title, artist (and album, dropped if it hides every result) | up to 8 synced and 8 plain results, each with its length |
 | Musixmatch, NetEase, Megalobiz | syncedlyrics, one call per provider | synced |
 | Genius | syncedlyrics | plain |
+| The web | Brave Search, only when the song would otherwise get an AI transcript (see [below](#the-alignment-waterfall)) | plain |
 
 Musixmatch (no user token) and Genius (403) currently return nothing.
 
@@ -306,7 +309,7 @@ options are found. These three are never dropped by the found-step checks, only 
 is updated at each step, and each input is kept in the option's `signals`:
 
 - **Found:** a starting value by source (person 0.7, YouTube Music 0.6, LRCLIB and Musixmatch
-  0.5, stored 0.45, NetEase and Genius 0.35, Megalobiz 0.3, transcript 0.2), +0.1 for synced,
+  0.5, stored 0.45, NetEase and Genius 0.35, Megalobiz and the web 0.3, transcript 0.2), +0.1 for synced,
   +0.1 for a listed length within 3 s of our audio (+0.03 within 8 s). A listed length more than
   8 s off is another version: **dropped**. A source with no length (syncedlyrics) is checked one
   way only: a last lyric more than 5 s after our audio ends is dropped, an early one isn't
@@ -348,7 +351,9 @@ flowchart TB
     Cands --> Lang["Resolve language<br/><i>requested → song.language →<br/>first candidate's text (stored if p ≥ 0.9) →<br/>no lyrics: the singing (this run only) → 'en'</i>"]
     Lang --> Initial["Store top remote candidate<br/>into empty columns"]
     Initial --> Any{"any<br/>candidates?"}
-    Any -->|no| ASR["ASR transcript becomes the lyrics<br/><i>_run_asr_fallback</i>"]
+    Any -->|no| Web0{"transcribe, then search the web:<br/>lyrics that fit?"}
+    Web0 -->|yes| Retimed
+    Web0 -->|no| ASR["ASR transcript becomes the lyrics<br/><i>_run_asr_fallback</i>"]
     ASR --> ASRok["ok, source asr:*"]
     Any -->|yes| Model{"alignment model<br/>for language?"}
     Model -->|no: ja, zh, or unsupported| NoModel["no_alignment_model<br/><i>lines scroll, no words</i>"]
@@ -363,8 +368,10 @@ flowchart TB
     HasSynced -->|"only the song's own<br/>AI transcript"| PlainFound{"plain lyrics<br/>from a source?"}
     PlainFound -->|yes| RetimeF["Re-time those from ASR"] --> RT4{"fit?"}
     RT4 -->|yes| Retimed
-    RT4 -->|no| Loop
-    PlainFound -->|no| Loop
+    RT4 -->|no| Web1{"transcribe, then search the web:<br/>lyrics that fit?"}
+    PlainFound -->|no| Web1
+    Web1 -->|yes| Retimed
+    Web1 -->|no| Loop
     HasSynced -->|yes| Loop["Force-align every synced option<br/>most confident first, up to 8<br/><i>timing kept on each option</i>"]
     Loop --> Score{"any with mean score ≥ 0.3<br/>and words that read as<br/>the LRC?"}
     Score -->|yes| Winner["Most confident one wins<br/><i>score weighed with found confidence</i>"]
@@ -372,7 +379,10 @@ flowchart TB
     WSweep -->|yes| Offset
     WSweep -->|no| OK["ok<br/><i>store that LRC + its words</i>"]
     OK -.->|"queued, low priority"| Check["whole-song shift check"]
-    Score -->|none| Sweep["Offset sweep on the best one<br/><i>±12s in 0.5s steps</i>"]
+    Check -.-> Heard["check against the singing"]
+    Offset -.-> Heard
+    Retimed -.-> Heard
+    Score -->|none| Sweep["Offset sweep on the best one<br/><i>±12s in 0.5s steps, and around<br/>the start of the singing</i>"]
     Sweep --> SweepOk{"gain ≥ 0.03<br/>and score ≥ 0.3?"}
     SweepOk -->|yes| Offset["offset_corrected"]
     SweepOk -->|no| RetimeL["Re-time candidates from ASR"] --> RT3{"fit?"}
@@ -387,6 +397,11 @@ The rules behind those boxes:
   (`shared_alignment_inputs` in
   [lyrics_alignment.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_alignment.py)).
   Each option keeps its alignment, so switching to it later needs no GPU.
+
+- **The slow last resort makes way.** When no synced option passes, the run sweeps the best one
+  for a whole-song shift, which can take minutes on a long song. Before each alignment it checks
+  whether another song is waiting on the `lyrics` queue. If one is, the run ends there and starts
+  again on `lyrics_backfill`; the song keeps its line-timed lyrics on screen meanwhile.
 
 - **The whole-song shift check comes after the lyrics are stored.** It takes about 25 alignments,
   so it's its own task, `check_song_lyrics_shift` in
@@ -403,20 +418,57 @@ The rules behind those boxes:
   - Aligning the song again keeps a shift found before, as long as it still scores at least 0.03
     better than the lyrics as found.
 
+- **The check against the singing comes last.** `check_song_lyrics_heard`, also on
+  `lyrics_backfill`, runs [its library job's](#check-lyrics-against-the-singing-job) check on the
+  one song: after the shift check, or straight away for lyrics that were shifted or re-timed. It
+  makes way and waits for the stage the same way.
+
 - **Real lyrics beat the song's own AI transcript.** A transcribed song's transcript is one of
   its options, and it's synced, so on its own it would always beat lyrics a source found as plain
   text (plain is never force-aligned). When the transcript is the only synced option, the plain
   ones found are re-timed from ASR first. If one fits, it's shown and the **Lyrics by AI** flag
   clears. If none fits, the transcript is timed and stays. Either way the other stays an option.
 
+- **The web is searched before settling for an AI transcript**
+  ([lyrics_web_search.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_web_search.py)),
+  when `BRAVE_SEARCH_API_KEY` is set. One Brave search, then up to 8 of the pages are fetched.
+  - The transcript finds the lyrics in a page: the run of lines that best matches it, grown to the
+    rest of the page element those lines are in. No site has its own parser.
+  - Chords on a chord sheet and bare headings ("Verse 2") are left out. "A B C" can be sung, so
+    lines of chords go only when the page clearly is a chord sheet.
+  - At least 50% of the text's words must be heard in the singing, and at least 60% of the sung
+    words must be in the text, both in order. The first rejects other songs, the second snippets.
+    A page with 30–60% of the sung words may only be leaving out repeats, so it's filled in first
+    ([below](#filling-in-a-web-page)).
+  - Only text that passes becomes an option (`web`), since a plain option can go on screen before
+    it's timed. It's timed like other plain lyrics, from the same transcript.
+  - Only public web addresses are fetched, redirects included. Brave's terms don't allow storing
+    its results, so an option keeps the page's site name, not its address.
+  - Skipped for hand-picked lyrics, timing reports and languages with no alignment model. Any
+    failure leaves the transcript.
+
+- **Web lyrics beat the song's own AI transcript** when a song is timed again: they were checked
+  against a transcript when they were found, so the transcript's better score doesn't count.
+
 - **Alignment hears the lead and backing vocals together.** Forced alignment, the offset sweep
   and the anchor offset estimate load `vocals.mp3` summed with `backing_vocals.mp3`
   (`load_sung_vocals` in [audio.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/audio.py)),
   scaled down only if the sum clips. Lines the backing vocals sing would otherwise be aligned
-  against silence. A song separated without backing vocals is aligned on its lead alone. ASR
-  transcription and language detection from the singing still listen to `vocals.mp3`. Where
+  against silence. A song separated without backing vocals is aligned on its lead alone.
+  WhisperX transcription hears the same mix; language detection from the singing still listens
+  to `vocals.mp3`. Where
   the backing stem is mostly echoes and doubles of the lead (a heavily delayed vocal, such as
   Grimes' Delicate Weapon), the mix can pull a line's words late or early.
+- **Whisper loops are heard again.** Whisper can get stuck and write one word or phrase over and
+  over. A phrase written 6 or more times in a row that scores under 0.2 against the audio counts
+  as a loop (sung repeats score about 0.45 or more). Whisper's segments with a loop in them are
+  transcribed again on the lead vocal alone. Words that loop there too are left out.
+- **Two models listen on a GPU.** Transcription uses faster-whisper `large-v3-turbo`, which
+  mishears about a third fewer words than `small` but sometimes skips up to half a minute of
+  singing. Where it has no word for 6 seconds or more, `small` listens too, and its words are
+  used there if it heard at least 4. Without a GPU, or on a card under 6 GB, `small` transcribes
+  alone. Turbo takes 4 chunks at once and peaks at up to 4.6 GB of GPU memory. Each
+  model leaves the card before the next one loads, and nothing is kept between songs.
 - **Forced alignment only works on synced text.** WhisperX's aligner searches for each line's
   words in the window between its LRC timestamp and the next one
   ([lyrics_alignment.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_alignment.py) `_lrc_lines_to_segments`).
@@ -429,7 +481,7 @@ The rules behind those boxes:
   supplies timing. The stored words are always the candidate's, and a candidate needs ≥ 50% of
   its words matched to be used.
 - **ASR text replaces lyrics only when there were no usable candidates at all**, meaning no
-  lyrics anywhere or only rejected ones. Existing lyrics are never overwritten by a transcript.
+  lyrics anywhere (the web included) or only rejected ones. A transcript only ever replaces another transcript ([Redo AI lyrics](#redo-ai-lyrics)).
   Storing one sets `lyrics_from_transcript`, so guests see **Lyrics by AI** on the song's cards
   and a line under the lyrics while they sing. The flag is a column of its own because the
   `asr:*` `lyrics_source` doesn't last: re-timing a transcript stores it as `db:synced`, and
@@ -446,7 +498,8 @@ The rules behind those boxes:
   word, and a break line timed inside the long line moves to its end.
 - **Words must read as the stored LRC.** `_fit_words_to_lyrics` re-derives every word's
   `line_index` from the exact text being stored and rejects the result if the words don't match
-  that text token by token.
+  that text token by token. WhisperX repeats the end of a word like "forever!?" as a word
+  of its own; `_without_repeated_endings` drops that first.
 - **Section-break formatting happens before alignment.** `_format_synced_lyrics_for_storage` runs
   [lyrics_analysis.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_analysis.py) and inserts blank timestamped
   lines at likely verse/chorus boundaries. That renumbers lines, so it has to happen before
@@ -462,7 +515,40 @@ ASR. Every write in the task goes through `_fetch_song_for_write`, which compare
 against the one taken at the start. The token is `(lyrics_hand_picked_at, [(report id,
 report_count)…], [(line fix id, new text)…])`, so a line fixed mid-run starts the run again. If it changed, the task raises `LyricsChangedDuringRun`, stops without writing,
 and queues a fresh run with the same arguments. A change that lands after the last write is caught
-by a final `_lyrics_changed_since` check, which also queues a fresh run.
+by a final `_lyrics_changed_since` check, which also queues a fresh run. The run also looks before
+each option it aligns, during the offset sweep and before re-timing, so it ends early once someone
+picks other lyrics. No fresh run is queued when they picked an option whose timing already fits.
+
+### Filling in a web page
+
+A lyrics page usually has the right words but writes a repeated part once. The transcript hears
+every repeat but gets words wrong ("Won't you take a loan" for "Won't you tag along"). In English,
+[lyrics_fill.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_fill.py)
+puts the two together:
+
+```mermaid
+flowchart TB
+    Page["the page: the right words"] --> Match
+    ASR["the transcript: what's sung and when"] --> Match
+    Match["1. Split the transcript into runs that each<br/>sound like one of the page's lines"] --> Audio
+    Map["the singing map"] --> Audio["2. Singing with no line: the page line<br/>the audio itself fits"]
+    Audio --> Between["3. A page line with no place goes between<br/>its neighbours, if someone sings there"]
+    Between --> Guess["4. Singing that's left: the transcript's own words,<br/>marked as a guess"]
+    Guess --> Enough{"page lines account for<br/>60% of the sung words?"}
+    Enough -->|yes| Option["a synced web option"]
+    Enough -->|no| Drop["not used"]
+```
+
+- **Any line can come back, or never be sung.** The page's order is only a preference.
+- **A page that covers the song as it is** is filled in only when its lines still account for 60%
+  of the sung words and that adds more repeats than it loses lines. Otherwise it's timed like
+  other plain lyrics.
+- **Guesses are in italics on the TV**, with a line under the lyrics saying so. The option remembers
+  which lines they are (`signals.filled`), and their words carry `guess: true` in
+  `word_synced_lyrics`.
+- **Reported as wrong words**, the page is left out of later searches too.
+- **Limits.** Echo and other heavy vocal effects can be heard as repeats. A line that's nearly the
+  same ("baby I'm long gone" for "that I'm long gone") is shown as the page's line.
 
 ### A full GPU: wait and retry
 
@@ -518,8 +604,8 @@ option while it plays. A pick is saved for the song: it sets `lyrics_option_id` 
   on screen next to other timings of them: with or without the whole-song shift, and other
   sources' synced copies that share at least 70% of the words (sources rarely agree on every
   "ooh"). It also has 1 s earlier/later nudges on the live offset. Each column lights its own line against the same
-  playback time. "Use this" switches; "Use this and restart" also starts the song again. With
-  nothing to offer, "Ask for a fix" files the [report](#reports-someone-singing-says-the-lyrics-are-wrong).
+  playback time. "Use this" switches; "Use and restart" also starts the song again. The
+  button at the bottom right is always there and files the [report](#reports-someone-singing-says-the-lyrics-are-wrong).
 - **Next lyrics** goes to the next timed synced option by confidence, wrapping round; plain and
   untimed ones only when nothing else is left.
 - **The list** under them picks any option directly.
@@ -539,8 +625,10 @@ lyrics. A phone opens the panel with `open_lyrics_options` (see
 
 ## Reports: someone singing says the lyrics are wrong
 
-A report comes from the options panel's **Ask for a fix** (when it has nothing else to
-offer, or none of the timings fit), opened by the **Wrong words** / **Out of sync** buttons
+A report comes from the button at the bottom right of the options panel (**None of these: look
+for other lyrics** or **Time these from the recording**), opened by the **Wrong words** / **Out of
+sync** buttons. "None of these" also sends the other versions in the panel (`wrong_option_ids`):
+each gets its own "words" report, so none of them is put up and an admin can undo any one
 ([LyricsOptionsPanel.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsOptionsPanel.tsx)).
 Any session member can send one, not only admins.
 
@@ -643,7 +731,7 @@ is the task.
 - **Every job keeps fixes.** `align_song_lyrics` and `prefetch_song_lyrics` apply them to every
   candidate (see [Candidates](#candidates)), so a re-time, an offset correction or a new fetch
   stores the fixed text. The ASR fallback, which stores a transcript only when no lyrics exist,
-  doesn't: its words are timed to the transcript text.
+  doesn't: its words are timed to the transcript text. [Redo AI lyrics](#redo-ai-lyrics) carries them over by time.
 - **Lost fixes.** A fix with no candidate block changes nothing and is listed (`shown: false`) in
   the song dialog's **Fixed lines** tab and on the admin **Lost line fixes** page
   ([AdminLostLineFixesPage.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/admin/AdminLostLineFixesPage.tsx)).
@@ -736,9 +824,11 @@ run, and why:
 | `reported` | An unresolved lyrics report exists |
 
 `batch_align_lyrics` ([batch_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/batch_tasks.py)) runs in mode
-`missing`, `repair`, `all`, `retime` or `options`. `retime` takes every song with vocals and lyrics and
+`missing`, `repair`, `all`, `retime`, `retime_old` or `options`. `retime` takes every song with vocals and lyrics and
 runs it without remote candidates, so each keeps its lyrics and only the timing is redone: the
-way to measure an aligner change on the same words. `options` takes songs whose
+way to measure an aligner change on the same words. `retime_old` does the same for processed songs
+whose `word_timing_version` is behind, so running it again picks up only what failed. It leaves out songs with
+words reported as wrong, since a transcript could replace those. `options` takes songs whose
 [lyrics options](#lyrics-options) were never searched for (hand-picked ones left alone), newest
 first, since new songs are the likeliest to have bad lyrics. It aligns nothing itself. Its run stays open after queuing and counts the queued jobs as they finish (`refresh_handed_off` in [batch_run_repository.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/repositories/batch_run_repository.py)), and stopping or pausing it takes the waiting ones off the queue (Resume queues the paused ones again). It only takes off jobs still on the tasks it queued, so a song someone asked for by hand meanwhile keeps its place. It queues one `align_song_lyrics` per
 selected song on the low-priority `lyrics_backfill` queue, so a batch song goes through exactly
@@ -749,8 +839,8 @@ from `alignment_summary` in [batch_jobs.py](https://github.com/spencerfrost/open
 **Library runs leave lyrics that work alone** (`lyrics_work` in
 [lyrics_repair.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_repair.py)):
 synced lyrics with word timing that fits them, not an AI transcript, with no open report. In every
-mode but `retime`, such a song gets its other options found and timed, ready to switch to, and
-what's on screen isn't touched (`options_only`). Re-timing working lyrics is `retime`'s job.
+mode but the two re-time ones, such a song gets its other options found and timed, ready to switch to, and
+what's on screen isn't touched (`options_only`). Re-timing working lyrics is their job.
 
 ### LRC offset sweep job
 
@@ -766,7 +856,7 @@ layer ([lrc_offset_layer.py](https://github.com/spencerfrost/open-karaoke-studio
 
 ```mermaid
 flowchart LR
-    Sweep["missing / all<br/><i>re-align at −12…+12 s in 1 s steps,<br/>then 0.1 s steps within 0.5 s<br/>of a best shift that isn't 0</i>"] --> Gate{"passes the waterfall's gate<br/>and gains ≥ 0.07?"}
+    Sweep["missing / all<br/><i>re-align at −12…+12 s in 1 s steps<br/>and around the start of the singing,<br/>then 0.1 s steps within 0.5 s<br/>of a best shift that isn't 0</i>"] --> Gate{"passes the waterfall's gate<br/>and gains ≥ 0.07?"}
     Gate -->|no| Kept["layer stored,<br/>nothing waiting"]
     Gate -->|yes| Waiting["layer stored with the shifted words;<br/>lrc_offset_pending_shift set"]
     Waiting --> Compare["Compare word timing:<br/>today's timing vs shifted"]
@@ -778,6 +868,15 @@ flowchart LR
   shift when it passes, and answers from Compare word timing), with `lrc_offset_version`,
   `lrc_offset_lrc_md5` (the synced lyrics it measured) and `lrc_offset_pending_shift`. Most
   songs take 25 alignments, about half a minute on the GPU.
+- **The start of the singing suggests a shift.** An LRC made for another version of the song can
+  be off by more than 12 s (Queen "We Will Rock You" was 24 s late). So every sweep also tries the
+  shift that puts the first lyric (past credits and "♪" lines) on the first second-long run of
+  lead singing, and the shifts within 2 s of it, when that's outside what it already tried. The
+  first singing can be an "ooh", talking or a leaked guitar, so it's only tried: the scores and
+  the gate decide.
+- **Scores are kept while they hold.** The job passes the song's stored scores back to the sweep
+  (moved by the shift, if one was applied). If the LRC as it is scores within 0.002 of what it did
+  then, only the new shifts are aligned.
 - **The gate is the waterfall's, plus a higher gain.** A shift must pass
   `_offset_rejection_reason` (a shift other than 0, a gain of at least 0.03 and a score of at
   least 0.3) and gain at least `APPLY_MIN_GAIN` (0.07). These songs already align, so a wrong
@@ -794,6 +893,86 @@ flowchart LR
 - **A changed LRC makes the sweep stale**: `missing` sweeps the song again, and `apply` skips it.
 - The job runs song by song inside one task on the enrichment worker, so it stops, pauses and
   resumes between songs, and a full GPU waits a minute and tries the song again (three times).
+
+### Check lyrics against the singing job
+
+The alignment score can't tell whether the right words are on screen at the right time. Lyrics
+made for another version, or that drift, still find something to fit in each line's window:
+"Skyfall" scored 0.40 with 1% of its words on time. This job (`batch_check_lyrics_heard`, kind
+`lyrics_heard`) transcribes the vocals without looking at the lyrics and compares the two
+([lyrics_heard.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_heard.py),
+per-song work in [lyrics_heard_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lyrics_heard_tasks.py)):
+
+```mermaid
+flowchart LR
+    Listen["transcribe the vocals<br/><i>kept on the song</i>"] --> Share{"share of heard words<br/>on screen within 1 s"}
+    Share -->|"85% or more"| Good["good<br/><i>left alone</i>"]
+    Share -->|less| Try["search for other copies, then try each<br/>as found, moved, and<br/>timed from the recording"]
+    Try --> Better{"one clearly better?"}
+    Better -->|no| Song{"another song's lyrics?"}
+    Song -->|no| Keep["no_better<br/><i>left alone</i>"]
+    Song -->|yes| Wrong["wrong_song<br/><i>rejected: lyrics sites,<br/>then the web, then AI</i>"]
+    Better -->|yes| Switch["switched<br/><i>old lyrics stay an option</i>"]
+```
+
+- **What counts.** Words the transcriber placed with a score of at least 0.4, without oohs and
+  yeahs. A perfect song doesn't reach 100%, since the transcriber mishears words too. With fewer
+  than 30 such words the job can't tell and changes nothing.
+- **Clearly better** means at least 10 points more of the heard words on time (15 when the times
+  were worked out from the same transcript), and at least 40% in all. The copy's alignment score
+  and the share of its own words that are sung may each drop by 0.05, or by two thirds of what it
+  gains if that's more. So fuller lyrics beat ones missing whole verses, and extra words nobody
+  sings don't win.
+- **Another song's lyrics are rejected.** When at most 15% is on time, no copy is better, and the
+  text shares about none of the transcript's three-word phrases and few of its longer words, the
+  lyrics belong to another song. So do mostly Japanese, Chinese or Korean lyrics on a song sung in
+  another language. The check then does what **Wrong words** does: it files a report (from "Lyrics
+  check", which an admin can undo) and queues the song to have its lyrics looked for again. Only
+  words are compared, so lyrics that are just out of sync aren't rejected. A short or unsure
+  transcript rejects nothing.
+- **Every word gets a time.** The aligner sometimes leaves out a line it can't place. Its words go
+  between their neighbours, so the copy isn't lost over one line.
+- **Written line times are preferred.** Between copies that do about as well, one as found beats a
+  moved one, and that beats times worked out from the recording.
+- **A copy dropped for its length is tried too.** The length is a guess at whether it's the same
+  recording; here it's measured.
+- **Nothing is lost.** The replaced lyrics stay an option with the timing they had. A moved or
+  re-timed copy is an option of its own, labelled "Timed from the recording".
+- **Left alone:** lyrics people picked, AI transcripts, lyrics from a web page (checked when they were
+  found), and a song on stage (the next run takes it).
+- **Stored** as `songs.lyrics_heard` (JSON: the transcript, what was decided and the numbers), with
+  `lyrics_heard_version` and `lyrics_heard_lrc_md5`. `missing` checks songs never checked or whose
+  lyrics changed since; `all` checks every song. Neither transcribes the same vocals file twice. After a
+  version change, a song whose copies still don't pass isn't searched for again.
+
+### Redo AI lyrics
+
+Transcribes a song with AI lyrics again
+([lyrics_redo_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lyrics_redo_tasks.py)). The admin Live page has a
+button per song and **Redo all**.
+
+```mermaid
+flowchart TB
+    One["One song<br/><i>lyrics queue, ahead of background work</i>"] --> T
+    All["Redo all: batch_redo_ai_lyrics<br/><i>one song at a time on lyrics_backfill</i>"] --> Wait{"new song processing, or<br/>a singer waiting for lyrics?"}
+    Wait -->|yes| Wait
+    Wait -->|no| T["transcribe the vocals"]
+    T -->|failed| Keep["old lyrics stay"]
+    T --> Fix["put people's line fixes<br/>on the new lines"]
+    Fix --> Check{"checked while saving:<br/>loaded on a stage, hand-picked,<br/>or no longer AI lyrics?"}
+    Check -->|yes| Copy["saved as another copy"]
+    Check -->|no| Replace["goes on the song<br/><i>still AI lyrics, old ones stay a copy</i>"]
+```
+
+- **On a stage** means loaded in a running session, playing or paused, however long.
+- **A line fix** goes on lines that read the same within 3 s of where it was. If the new
+  transcript has none, it replaces whatever was heard at that time.
+- **Words reported as wrong** aren't stored again.
+- **Older transcripts are only for switching back to** ("Written by AI (older)"): while a
+  transcript is on screen, aligning the song doesn't try the others.
+- **Redo all** (kind `redo_ai_lyrics`): `missing` takes songs whose transcript on screen isn't from
+  the current GPU model, without hand-picked ones; `all` takes every song with AI lyrics that
+  isn't hand-picked.
 
 ### Long lyric lines job
 
@@ -922,6 +1101,22 @@ replace** picks a plain-only result. `LyricsDisplay` only offers paste when the 
 at all, so it is unaffected. The other two are affected. Found by reading the code. It has not
 been reproduced in the app.
 
+### Timing from the recording packs lines together where no line was heard
+
+Lyrics timed from the recording (`plan_retiming` → `align_line_chunks`) are cut into chunks at
+the lines the transcript clearly heard. Where the transcript gives no anchor line for a long
+stretch, typically repeated "whoa oh" choruses or a long instrumental, one chunk spans it and
+forced alignment packs its lines into a fraction of the time they're sung, too early. The
+retime from ASR in the alignment waterfall (`_retime_from_asr`), web lyrics and the lyrics
+check's "Timed from the recording" copies all go through this path.
+
+The [JamendoLyrics benchmark](https://github.com/spencerfrost/open-karaoke-studio/tree/master/backend/scripts/experiments/jamendo_benchmark)
+measures it against hand-marked word times: 80% of words start within 0.3 s, but the average
+error is 0.84 s, driven by a few songs where this happens. In Ridgway "Fire Inside", 17 lines
+sung from 159 s to 255 s were aligned between 159 s and 180 s. Given the right line starts,
+the same aligner gets 91% of words within 0.3 s, so the gap is in finding the lines, not in
+placing the words.
+
 ### Duplication between the layers
 
 | What | Copies | Where |
@@ -982,7 +1177,7 @@ When a song's lyrics look wrong, grep that file for the song id first. A full GP
 [ingestion](./ingestion-pipeline.md)).
 
 Model choices are constants at the top of `lyrics_transcription.py`: WhisperX with faster-whisper
-`small`, or `qwen3` with the Qwen3 ASR and forced-aligner models. The device is picked
+`large-v3-turbo` and `small` (`small` alone without a GPU), or `qwen3` with the Qwen3 ASR and forced-aligner models. The device is picked
 automatically (CUDA when available). The benchmark and experiment scripts pass `provider`,
 `model_name` and `device` to try others. Hugging Face models cache in the standard
 `~/.cache/huggingface` (the `hf_cache` volume in the prod Celery container).

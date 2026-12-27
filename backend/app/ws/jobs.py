@@ -8,11 +8,24 @@ Replaces Flask-SocketIO with native FastAPI WebSocket support.
 import asyncio
 import json
 import logging
+from typing import List
 
 from fastapi import WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
 
 from app.db.database import get_db_session
 from app.db.models import User
+from app.schemas.job import JobData
+from app.schemas.ws import (
+    AuthFailedMessage,
+    JobMessage,
+    JobsAuthenticateMessage,
+    JobsConnectedMessage,
+    JobsErrorMessage,
+    JobsListMessage,
+    JobsSubscribedMessage,
+    JobsUnsubscribedMessage,
+)
 from app.services.auth_service import verify_token
 from app.services.jobs_service import JobsService
 from app.services.session_service import find_session_member
@@ -24,7 +37,7 @@ logger = logging.getLogger(__name__)
 AUTH_TIMEOUT_SECONDS = 10
 
 
-def _credentials_valid(message: dict) -> bool:
+def _credentials_valid(message: JobsAuthenticateMessage) -> bool:
     """Whether an `authenticate` message proves an account or a session membership.
 
     The same two credentials REST accepts (require_host_or_session_member): any
@@ -32,22 +45,15 @@ def _credentials_valid(message: dict) -> bool:
     joined a live session.
     """
     with get_db_session() as db:
-        token = message.get("token")
-        if isinstance(token, str) and token:
-            payload = verify_token(token)
+        if message.token:
+            payload = verify_token(message.token)
             user_id = payload.get("sub") if payload else None
             if user_id is not None and db.get(User, int(user_id)) is not None:
                 return True
 
-        session_id = message.get("session_id")
-        device_id = message.get("device_id")
-        if (
-            isinstance(session_id, str)
-            and session_id
-            and isinstance(device_id, str)
-            and device_id
-        ):
-            return find_session_member(db, session_id, device_id) is not None
+        if message.session_id and message.device_id:
+            member = find_session_member(db, message.session_id, message.device_id)
+            return member is not None
 
     return False
 
@@ -58,17 +64,14 @@ async def _authenticate_connection(websocket: WebSocket) -> bool:
         raw = await asyncio.wait_for(
             websocket.receive_text(), timeout=AUTH_TIMEOUT_SECONDS
         )
-        message = json.loads(raw)
-    except (asyncio.TimeoutError, json.JSONDecodeError):
-        return False
-
-    if not isinstance(message, dict) or message.get("type") != "authenticate":
+        message = JobsAuthenticateMessage.model_validate_json(raw)
+    except (asyncio.TimeoutError, ValidationError):
         return False
 
     return await asyncio.to_thread(_credentials_valid, message)
 
 
-async def get_current_jobs_list():
+async def get_current_jobs_list() -> List[JobData]:
     """Get currently in-flight song jobs (pending, downloading, processing).
 
     Only jobs tied to a song go out. Other job rows (a session's playlist export)
@@ -78,7 +81,7 @@ async def get_current_jobs_list():
     try:
         jobs_service = JobsService()
         jobs = await asyncio.to_thread(jobs_service.get_in_flight_jobs)
-        return [job.to_dict() for job in jobs if job.song_id]
+        return [JobData(**job.to_dict()) for job in jobs if job.song_id]
     except Exception as e:
         logger.error("Error getting in-flight jobs list: %s", e)
         return []
@@ -104,7 +107,7 @@ async def websocket_jobs_endpoint(
 
     if not authenticated:
         await websocket.send_text(
-            json.dumps({"type": "auth_failed", "reason": "not_authenticated"})
+            AuthFailedMessage(reason="not_authenticated").model_dump_json()
         )
         await websocket.close(code=1008, reason="Login or session membership required")
         return
@@ -117,9 +120,7 @@ async def websocket_jobs_endpoint(
 
     try:
         # Send connection confirmation
-        await websocket.send_text(
-            json.dumps({"type": "connected", "status": "connected"})
-        )
+        await websocket.send_text(JobsConnectedMessage().model_dump_json())
 
         while True:
             data = await websocket.receive_text()
@@ -128,18 +129,13 @@ async def websocket_jobs_endpoint(
 
             if message_type == "subscribe_to_jobs":
                 # Client explicitly subscribed to job updates
-                await websocket.send_text(
-                    json.dumps(
-                        {"type": "subscribed", "status": "subscribed to job updates"}
-                    )
-                )
+                await websocket.send_text(JobsSubscribedMessage().model_dump_json())
 
                 # Send current jobs list to the newly subscribed client
-                # In real implementation, this would call JobsService
                 await websocket.send_text(
-                    json.dumps(
-                        {"type": "jobs_list", "jobs": await get_current_jobs_list()}
-                    )
+                    JobsListMessage(
+                        jobs=await get_current_jobs_list()
+                    ).model_dump_json()
                 )
 
                 logger.debug("Client %d subscribed to job updates", id(websocket))
@@ -147,33 +143,23 @@ async def websocket_jobs_endpoint(
             elif message_type == "unsubscribe_from_jobs":
                 # Client unsubscribed from job updates
                 await manager.leave_room(websocket, jobs_room)
-                await websocket.send_text(
-                    json.dumps(
-                        {
-                            "type": "unsubscribed",
-                            "status": "unsubscribed from job updates",
-                        }
-                    )
-                )
+                await websocket.send_text(JobsUnsubscribedMessage().model_dump_json())
 
                 logger.debug("Client %d unsubscribed from job updates", id(websocket))
 
             elif message_type == "request_jobs_list":
                 # Send current jobs list on demand
                 await websocket.send_text(
-                    json.dumps(
-                        {"type": "jobs_list", "jobs": await get_current_jobs_list()}
-                    )
+                    JobsListMessage(
+                        jobs=await get_current_jobs_list()
+                    ).model_dump_json()
                 )
 
             else:
                 await websocket.send_text(
-                    json.dumps(
-                        {
-                            "type": "error",
-                            "message": f"Unknown message type: {message_type}",
-                        }
-                    )
+                    JobsErrorMessage(
+                        message=f"Unknown message type: {message_type}"
+                    ).model_dump_json()
                 )
 
     except WebSocketDisconnect:
@@ -182,28 +168,28 @@ async def websocket_jobs_endpoint(
 
 
 # Job broadcasting functions for Celery integration
-async def broadcast_job_update(manager: SessionConnectionManager, job_data: dict):
+async def broadcast_job_update(manager: SessionConnectionManager, job: JobData):
     """Broadcast job update to all subscribed clients."""
     await manager.broadcast_to_room(
-        "jobs_updates", {"type": "job_updated", "job": job_data}
+        "jobs_updates", JobMessage(type="job_updated", job=job)
     )
 
 
-async def broadcast_job_created(manager: SessionConnectionManager, job_data: dict):
+async def broadcast_job_created(manager: SessionConnectionManager, job: JobData):
     """Broadcast new job creation to all subscribed clients."""
     await manager.broadcast_to_room(
-        "jobs_updates", {"type": "job_created", "job": job_data}
+        "jobs_updates", JobMessage(type="job_created", job=job)
     )
 
 
-async def broadcast_job_completed(manager: SessionConnectionManager, job_data: dict):
+async def broadcast_job_completed(manager: SessionConnectionManager, job: JobData):
     """Broadcast job completion to all subscribed clients."""
     await manager.broadcast_to_room(
-        "jobs_updates", {"type": "job_completed", "job": job_data}
+        "jobs_updates", JobMessage(type="job_completed", job=job)
     )
 
 
-async def broadcast_job_failed(manager: SessionConnectionManager, job_data: dict):
+async def broadcast_job_failed(manager: SessionConnectionManager, job: JobData):
     """Broadcast job failure to all subscribed clients.
 
     NOTE: this has no production callers. Job failures happen inside the
@@ -213,19 +199,12 @@ async def broadcast_job_failed(manager: SessionConnectionManager, job_data: dict
     the frontend's `useJobsWebSocket` invalidating the song query.
     """
     await manager.broadcast_to_room(
-        "jobs_updates", {"type": "job_failed", "job": job_data}
+        "jobs_updates", JobMessage(type="job_failed", job=job)
     )
 
 
-async def broadcast_job_cancelled(manager: SessionConnectionManager, job_data: dict):
+async def broadcast_job_cancelled(manager: SessionConnectionManager, job: JobData):
     """Broadcast job cancellation to all subscribed clients."""
     await manager.broadcast_to_room(
-        "jobs_updates", {"type": "job_cancelled", "job": job_data}
-    )
-
-
-async def broadcast_all_jobs(manager: SessionConnectionManager, jobs_data: list):
-    """Broadcast complete jobs list to all subscribed clients."""
-    await manager.broadcast_to_room(
-        "jobs_updates", {"type": "jobs_list", "jobs": jobs_data}
+        "jobs_updates", JobMessage(type="job_cancelled", job=job)
     )

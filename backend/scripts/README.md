@@ -13,6 +13,11 @@ What's left in this folder:
   running API: searches YouTube Music, takes the first result with the same title and artist,
   and adds it the way the add-song screen does. Skips songs already there and reports any it
   couldn't match. `--dry-run` first; `--api` points it at another server.
+- `fake_crowd.py`: a room of fake phones for a rehearsal. Start a session on a real `/stage`,
+  then `python scripts/fake_crowd.py ABCD`: up to 10 "Bot …" guests join by code, keep songs
+  queued from the songbook, and pick or skip when they're up with nothing queued, while you
+  drive the TV. It prints whose turn the TV should show after every change. Dev only: on prod
+  the bots' songs would land in the singing history.
 - `archive/`: finished one-off repairs, kept for reference. Not maintained; they may break
   as the app changes.
   - `backfill_lyrics_line_index.py`: verified 2026-09-25, a dry run changes 0 songs.

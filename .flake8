@@ -1,4 +1,7 @@
 [flake8]
 max-line-length = 88
 exclude = backend/venv,backend/__pycache__,backend/**/__pycache__,backend/logs,backend/htmlcov,backend/.pytest_cache,temp_job_cache,karaoke_library
-ignore = E203,W503
+# E501: black sets the line length. E402: modules define their logger before the app imports.
+ignore = E203,W503,E501,E402
+per-file-ignores =
+    backend/app/db/__init__.py:F401,F403

@@ -11,12 +11,13 @@ by HuggingFace in ~/.cache/huggingface/.
 """
 
 import logging
-import os
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from typing import TypedDict
+from typing import Any, TypedDict, TypeVar
 
 import numpy as np
 
@@ -27,6 +28,8 @@ from app.services.lyrics_analysis import LrcLine, parse_lrc_lines
 from app.services.lyrics_timing import log_lyrics_event
 
 logger = logging.getLogger(__name__)
+
+_Word = TypeVar("_Word", bound=Mapping[str, Any])
 
 
 # Audio and models loaded inside shared_alignment_inputs(), reused by every
@@ -128,7 +131,7 @@ def _lrc_lines_to_segments(lrc_lines: list[LrcLine]) -> list[dict]:
     The final line gets a generous 10-second window.
     """
     segments = []
-    content_lines = [l for l in lrc_lines if l["text"].strip()]
+    content_lines = [ln for ln in lrc_lines if ln["text"].strip()]
 
     for i, line in enumerate(content_lines):
         start_s = line["timestamp"]
@@ -180,6 +183,34 @@ def _flatten_output_words(result_segments: list[dict]) -> list[dict]:
     return words
 
 
+def _without_repeated_endings(
+    words: list[_Word], input_tokens: list[tuple[int, str]]
+) -> list[_Word]:
+    """
+    Drop the punctuation WhisperX hands back twice.
+
+    Its sentence splitter cuts "forever!?" after the "!", and the "?" comes
+    back both on the end of the word and as a word of its own. A word that
+    isn't the next one in the text, has no letters or digits, and is how the
+    word before it ends is that repeat.
+    """
+    kept: list[_Word] = []
+    for word in words:
+        text = word.get("word", "").strip()
+        position = len(kept)
+        expected = input_tokens[position][1] if position < len(input_tokens) else None
+        if (
+            kept
+            and text
+            and text != expected
+            and not any(char.isalnum() for char in text)
+            and kept[-1].get("word", "").strip().endswith(text)
+        ):
+            continue
+        kept.append(word)
+    return kept
+
+
 def _assign_line_indices(
     result_segments: list[dict],
     input_tokens: list[tuple[int, str]],
@@ -188,8 +219,9 @@ def _assign_line_indices(
     Pair WhisperX's flattened output words with the flattened input tokens
     positionally, taking the line index from the input side.
 
-    Forced alignment aligns known text: WhisperX never adds, drops, or
-    reorders words, it only re-groups them into different output segments
+    Forced alignment aligns known text: apart from repeated punctuation
+    (_without_repeated_endings), WhisperX never adds, drops, or reorders
+    words, it only re-groups them into different output segments
     (splitting one input line into several sentences, or merging several back
     together — see whisperx/alignment.py's sentence-split + groupby). That
     makes position the only reliable key; `seg_idx` on the output side is
@@ -200,7 +232,9 @@ def _assign_line_indices(
     back to the old segment-position behaviour rather than store a mapping
     that is wrong in some new way.
     """
-    output_words = _flatten_output_words(result_segments)
+    output_words = _without_repeated_endings(
+        _flatten_output_words(result_segments), input_tokens
+    )
     if len(output_words) != len(input_tokens):
         logger.warning(
             "Line-index token walk: %d output words vs %d input tokens, falling back",
@@ -294,6 +328,7 @@ def recompute_alignment_line_indices(
     ]
 
     input_tokens = _segments_to_input_tokens(segments, content_line_indices)
+    words = _without_repeated_endings(words, input_tokens)
     if len(input_tokens) != len(words):
         return None
 
@@ -396,7 +431,7 @@ def align_lyrics_to_vocals(
         log_lyrics_event(song_id, "lyrics_lrc_parse_empty")
         return None
 
-    content_lines = [l for l in lrc_lines if l["text"].strip()]
+    content_lines = [ln for ln in lrc_lines if ln["text"].strip()]
     if not content_lines:
         logger.warning("align_lyrics_to_vocals: no non-blank LRC lines found")
         log_lyrics_event(song_id, "lyrics_lrc_content_empty")
@@ -467,30 +502,13 @@ def align_line_chunks(
     )
 
 
-def _align_segments(
-    segments: list[dict],
-    input_tokens: list[tuple[int, str]],
-    vocals_path: Path,
-    *,
-    language: str,
-    device: str,
-    alignment_mode: str,
-    line_count: int,
-    segment_line_indices: list[int] | None,
-) -> AlignmentResult | None:
-    """Run WhisperX forced alignment on text segments and label each word's line.
+def load_sung_vocals_16k(vocals_path: Path, *, alignment_mode: str) -> np.ndarray:
+    """The lead and backing vocals as WhisperX wants them: float32 mono at 16 kHz.
 
-    `segment_line_indices` (one line per segment) allows the legacy
-    segment-position fallback when the token walk fails; without it, a failed
-    walk returns None.
+    Loaded once inside shared_alignment_inputs(). `alignment_mode` only labels
+    the timing log.
     """
-    from datetime import datetime, timezone
-
-    import whisperx
-
-    device = _resolve_alignment_device(device)
     song_id = _song_id_from_vocals_path(vocals_path)
-
     shared = _shared_inputs.get()
     audio_key = ("audio", str(vocals_path))
     if shared is not None and audio_key in shared:
@@ -521,6 +539,104 @@ def _align_segments(
         )
         if shared is not None:
             shared[audio_key] = y_16k
+    return y_16k
+
+
+# The alignment model's output: one frame per 320 samples at 16 kHz.
+_FRAME_SAMPLES = 320
+FRAMES_PER_SECOND = 16000 / _FRAME_SAMPLES
+# The song goes through the model in pieces, each with a little of its neighbours.
+_PIECE_SAMPLES = 20 * 16000
+_PIECE_EDGE_SAMPLES = 2 * 16000
+
+
+@dataclass
+class LetterScores:
+    """How likely each letter is in each frame of the singing."""
+
+    scores: np.ndarray  # log-probabilities, frames x labels
+    labels: list[str]
+
+    @property
+    def blank(self) -> int:
+        """The label for "no new letter here"."""
+        return next(i for i, label in enumerate(self.labels) if label in _BLANK_LABELS)
+
+
+_BLANK_LABELS = ("-", "[pad]", "<pad>")
+
+
+def hear_letters(vocals_path: Path, device: str = "auto") -> LetterScores:
+    """What the alignment model hears in the whole song, with no lyrics to go on.
+
+    English only: the models for other languages answer in another form.
+    """
+    import torch
+    import whisperx
+
+    device = _resolve_alignment_device(device)
+    audio = load_sung_vocals_16k(vocals_path, alignment_mode="hear_letters")
+    on_gpu = _is_cuda_device(device)
+    if on_gpu:
+        begin_gpu_activity("lyrics-hear-letters")
+    try:
+        shared = _shared_inputs.get()
+        key = ("model", "en", device)
+        if shared is not None and key in shared:
+            model, metadata = shared[key]
+        else:
+            model, metadata = whisperx.load_align_model(
+                language_code="en", device=device
+            )
+            if shared is not None:
+                shared[key] = (model, metadata)
+        parts = []
+        for start in range(0, len(audio), _PIECE_SAMPLES):
+            left = min(start, _PIECE_EDGE_SAMPLES)
+            piece = audio[start - left : start + _PIECE_SAMPLES + _PIECE_EDGE_SAMPLES]
+            if len(piece) < 2 * 400:  # shorter than the model can take
+                break
+            with torch.inference_mode():
+                output, _ = model(torch.from_numpy(piece.copy())[None].to(device))
+            frames = torch.log_softmax(output[0], dim=-1).cpu().numpy()
+            first = left // _FRAME_SAMPLES
+            size = min(_PIECE_SAMPLES, len(audio) - start) // _FRAME_SAMPLES
+            parts.append(frames[first : first + size])
+    finally:
+        if on_gpu:
+            end_gpu_activity("lyrics-hear-letters")
+    dictionary = metadata["dictionary"]
+    return LetterScores(
+        np.concatenate(parts), sorted(dictionary, key=lambda label: dictionary[label])
+    )
+
+
+def _align_segments(
+    segments: list[dict],
+    input_tokens: list[tuple[int, str]],
+    vocals_path: Path,
+    *,
+    language: str,
+    device: str,
+    alignment_mode: str,
+    line_count: int,
+    segment_line_indices: list[int] | None,
+) -> AlignmentResult | None:
+    """Run WhisperX forced alignment on text segments and label each word's line.
+
+    `segment_line_indices` (one line per segment) allows the legacy
+    segment-position fallback when the token walk fails; without it, a failed
+    walk returns None.
+    """
+    from datetime import datetime, timezone
+
+    import whisperx
+
+    device = _resolve_alignment_device(device)
+    song_id = _song_id_from_vocals_path(vocals_path)
+
+    shared = _shared_inputs.get()
+    y_16k = load_sung_vocals_16k(vocals_path, alignment_mode=alignment_mode)
 
     if not segments:
         logger.warning("align_lyrics_to_vocals: no segments constructed")

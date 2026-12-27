@@ -10,6 +10,7 @@ import logging
 from typing import Optional
 
 from app.db.database import get_db_session
+from app.schemas.ws import QueueUpdatedMessage, RosterUpdatedMessage
 from app.services.queue_state import build_queue_state
 
 from .connection_manager import SessionConnectionManager
@@ -17,7 +18,7 @@ from .connection_manager import SessionConnectionManager
 logger = logging.getLogger(__name__)
 
 
-def load_queue_payload(session_id: str) -> Optional[dict]:
+def load_queue_payload(session_id: str) -> Optional[QueueUpdatedMessage]:
     """The `queue_updated` message for a session, or None if it can't be built.
 
     Blocking: it queries the database, so async code runs it in a thread
@@ -34,7 +35,7 @@ def load_queue_payload(session_id: str) -> Optional[dict]:
             "Couldn't build the queue for session %s", session_id, exc_info=True
         )
         return None
-    return {"type": "queue_updated", **state.model_dump()}
+    return QueueUpdatedMessage(**state.model_dump())
 
 
 async def broadcast_roster_update(
@@ -44,7 +45,7 @@ async def broadcast_roster_update(
     session_room = manager.get_session_room_name(session_id)
     await manager.broadcast_to_room(
         session_room,
-        {"type": "roster_updated", "name": performer_name},
+        RosterUpdatedMessage(name=performer_name),
     )
 
 
@@ -59,26 +60,3 @@ async def broadcast_queue_update(manager: SessionConnectionManager, session_id: 
     if payload is None:
         return
     await manager.broadcast_to_room(manager.get_session_room_name(session_id), payload)
-
-
-async def broadcast_queue_item_added(
-    manager: SessionConnectionManager, item_data: dict
-):
-    """Broadcast new queue item addition to all clients."""
-    await manager.broadcast_to_room(
-        "karaoke_queue", {"type": "queue_item_added", "item": item_data}
-    )
-
-
-async def broadcast_queue_item_removed(manager: SessionConnectionManager, item_id: str):
-    """Broadcast queue item removal to all clients."""
-    await manager.broadcast_to_room(
-        "karaoke_queue", {"type": "queue_item_removed", "itemId": item_id}
-    )
-
-
-async def broadcast_queue_reordered(manager: SessionConnectionManager, new_order: list):
-    """Broadcast queue reorder to all clients."""
-    await manager.broadcast_to_room(
-        "karaoke_queue", {"type": "queue_reordered", "items": new_order}
-    )

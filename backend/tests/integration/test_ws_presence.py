@@ -5,56 +5,24 @@ on screen, and the stage learns - per roster seat, never per device id - whose
 phone is open.
 """
 
-import os
-import tempfile
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 from tests.conftest import create_test_app
 
-import app.api.karaoke_queue as _queue_api
-import app.api.sessions as _sessions_api
 import app.db.models as models
-from app.api.dependencies import get_db
-from app.db.models import Base
+from app.db.database import SessionLocal
 
 
 @pytest.fixture(scope="function")
 def presence_setup():
-    """SQLite-backed app with a session, a stage device and one linked phone."""
-    fd, db_path = tempfile.mkstemp(suffix=".db")
-    os.close(fd)
-
-    engine = create_engine(
-        f"sqlite:///{db_path}", connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
-    TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-    def _get_db():
-        db = TestingSession()
-        try:
-            yield db
-        finally:
-            db.close()
-
+    """An app with a session, a stage device and one linked phone."""
     app = create_test_app()
-    app.dependency_overrides[get_db] = _get_db
-    app.dependency_overrides[_sessions_api.get_db] = _get_db
-    app.dependency_overrides[_queue_api.get_db] = _get_db
 
-    # WebSocket handlers bypass DI and use SessionLocal directly
-    import app.db.database as _db_module
-
-    original_SessionLocal = _db_module.SessionLocal
-    _db_module.SessionLocal = TestingSession
-
-    db = TestingSession()
+    db = SessionLocal()
     session_id = str(uuid.uuid4())[:4].upper()
     stage_device = f"rest_{uuid.uuid4().hex[:12]}"
     phone_device = f"rest_{uuid.uuid4().hex[:12]}"
@@ -104,12 +72,6 @@ def presence_setup():
             yield client, ctx
     finally:
         db.close()
-        _db_module.SessionLocal = original_SessionLocal
-        engine.dispose()
-        try:
-            os.unlink(db_path)
-        except Exception:
-            pass
 
 
 def _until(websocket, message_type, max_messages=8):

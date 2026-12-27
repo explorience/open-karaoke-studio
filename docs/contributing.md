@@ -16,7 +16,7 @@ cp .env.example .env    # set JWT_SECRET_KEY, SECRET_KEY, ADMIN_USERNAME, ADMIN_
 
 cd backend
 python3 -m venv venv && source venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -c requirements.lock
 python scripts/init_db.py
 cd ../frontend && pnpm install && cd ..
 
@@ -55,6 +55,39 @@ pnpm test:run
 pnpm run build
 ```
 
+The backend tests run on PostgreSQL. They start a temporary server with `initdb` and `pg_ctl`
+(installed with PostgreSQL) and delete it afterwards. To use a running server instead, set
+`TEST_DATABASE_URL` to one you can create databases on.
+
+## API types
+
+The backend's Pydantic models describe every response and WebSocket message once, and the
+frontend's types are generated from them:
+
+```mermaid
+flowchart LR
+    M["backend/app/schemas/<br/>+ route response models"] -->|export_api_schema.py| J["frontend/api-schema.json"]
+    J -->|openapi-typescript| T["frontend/src/types/api.gen.ts"]
+    T --> F["frontend and mobile"]
+```
+
+After changing a model or a route's response, regenerate and commit both files:
+
+```bash
+# from frontend/, with the backend venv active
+pnpm run types:api
+```
+
+- Never edit `api.gen.ts` by hand. Import from it, or from the file in `src/types/` that renames
+  a type.
+- A new route needs a response model, and a new socket message goes in `schemas/ws.py`.
+- Models the frontend reads extend `ApiModel`. A docstring under a field becomes its comment in
+  TypeScript.
+- Response fields are checked when they're sent, so a wrong one is a 500. For a string column that
+  may hold values the app no longer writes, use `stored(...)` instead of `Literal`.
+- `pytest` fails when `api-schema.json` is behind the models, and CI's `pnpm run types:check` when
+  `api.gen.ts` is behind the JSON.
+
 ## Where things are
 
 | Path | What's there |
@@ -66,6 +99,7 @@ pnpm run build
 | `backend/alembic/versions/` | Database migrations |
 | `frontend/src/features/` | One folder per area: library, songs, lyrics, session, queue, player, stage, performance, admin, demo, tour |
 | `frontend/src/stores/`, `services/` | Zustand stores and the REST and WebSocket clients |
+| `mobile/` | The guests' phone app, made with Expo. It imports hooks, types and sockets from `frontend/src/` |
 | `tv-app/` | The Android TV app for the NVIDIA Shield |
 | `cli/` | `oks-cli`, a Go tool for running the dev services |
 | `showcase/` | The showcase video, made with Remotion |
@@ -80,6 +114,12 @@ Everything about a session (player state, performance controls, the queue) is st
 [WebSocket protocol](/websocket-protocol) has the details.
 
 ## Making changes
+
+The phone app in `mobile/` uses the web app's `types/`, `hooks/api/`, WebSocket services and
+several feature hooks directly. After changing one of those, also run `pnpm type-check` and
+`pnpm test` in `mobile/`. The
+[README there](https://github.com/spencerfrost/open-karaoke-studio/blob/master/mobile/README.md)
+explains the import rules.
 
 When a change alters behaviour that a doc describes, update that doc in the same commit: the
 area's doc in `docs/domains/`, its page in `docs/api/` for an endpoint, the

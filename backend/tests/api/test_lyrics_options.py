@@ -5,11 +5,16 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+from tests.factories import alignment_queued
+
 from app.api.dependencies import RequesterContext, require_host_or_session_member
 from app.db.database import SessionLocal
 from app.db.models import DbSong, LyricsOption, LyricsOptionPick
 from app.services.lyrics_analysis import parse_lrc_lines
 from app.services.lyrics_retiming import lyrics_words_key
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 LRC_A = "[00:01.00]hello world\n[00:03.00]second line"
 LRC_B = "[00:01.50]hello there\n[00:03.50]other line"
@@ -98,6 +103,17 @@ def _in_session(client, session_id="sess-1"):
         app.dependency_overrides[require_host_or_session_member] = previous
 
 
+def test_web_lyrics_are_named_after_their_site(client):
+    song_id = _song(client)
+    _option(song_id, "web", "synced", LRC_A, 0.7, provider="band.example")
+    _option(song_id, "web", "synced", LRC_B, 0.5)
+    options = client.get(f"/api/lyrics/songs/{song_id}/options").json()
+    assert [o["label"] for o in options] == [
+        "Found on band.example",
+        "Found on the web",
+    ]
+
+
 def test_options_are_listed_most_confident_first_without_dropped_ones(client):
     song_id = _song(client)
     a = _option(song_id, "lrclib", "synced", LRC_A, 0.5)
@@ -161,7 +177,7 @@ def test_using_a_plain_option_shows_it_and_queues_its_timing(client):
 
     with patch(
         "app.jobs.lyrics_dispatch.realign_hand_picked_lyrics",
-        return_value={"dispatched": True},
+        return_value=alignment_queued(),
     ) as realign:
         resp = client.post(f"/api/lyrics/songs/{song_id}/options/{p}/use", json={})
 

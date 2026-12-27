@@ -22,6 +22,7 @@ import type { SessionPerformer } from "@/types/SessionPerformer";
 import type { SessionTurn } from "@/types/KaraokeQueue";
 import RosterPicker from "../components/RosterPicker";
 import { useDefaultSinger } from "../hooks/useDefaultSinger";
+import { useSongInProgress } from "../hooks/useSongInProgress";
 import StageNowPlaying from "../components/StageNowPlaying";
 import { useStageShell } from "../StageShellContext";
 import { useStageKeys } from "../keys/useStageKeys";
@@ -70,10 +71,23 @@ const SongConfirmScreen: React.FC<SongConfirmScreenProps> = ({
   // The same four keys as the wheel, so a singer who arrived here on the
   // arrow keys can finish without the mouse:
   //   ▲▼ who's singing   ◀▶ which button   Enter do it   Back cancel
-  // A song that cannot play yet starts on "Add to queue".
-  const [choice, setChoice] = useState<"sing" | "queue">(
-    isReady ? "sing" : "queue",
-  );
+  // Starts on "Add to queue" for a song that can't play yet, and while someone
+  // is singing, so a stray Enter never stops their song. A choice made before
+  // another song started doesn't count against that song.
+  const songInProgress = useSongInProgress();
+  const inProgressId = songInProgress?.id ?? null;
+  const [chosen, setChosen] = useState<{
+    button: "sing" | "queue";
+    during: number | null;
+  } | null>(null);
+  const setChoice = (button: "sing" | "queue") =>
+    setChosen({ button, during: inProgressId });
+  const choice =
+    chosen?.during === inProgressId
+      ? chosen.button
+      : isReady && !songInProgress
+        ? "sing"
+        : "queue";
   const moveSinger = (dir: -1 | 1) => {
     if (roster.length === 0) return;
     const i = roster.findIndex((p) => p.name === singer);
@@ -135,6 +149,17 @@ const SongConfirmScreen: React.FC<SongConfirmScreenProps> = ({
             onShowOtherChange={setShowOther}
           />
         </div>
+
+        {isReady && songInProgress && (
+          <p
+            role="status"
+            className="max-w-xl text-center text-lg text-foreground"
+          >
+            <strong>{songInProgress.singer}</strong> is singing{" "}
+            <em>{songInProgress.song.title}</em>. “Sing it now” stops their
+            song.
+          </p>
+        )}
 
         <div className="flex w-full max-w-xl gap-4">
           <Button

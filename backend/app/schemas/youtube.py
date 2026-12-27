@@ -6,6 +6,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.base import ApiModel
+
 
 class YouTubeProcessRequest(BaseModel):
     """Schema for YouTube processing requests"""
@@ -64,12 +66,19 @@ class YouTubeDownloadRequest(BaseModel):
         return v
 
 
-class SongFromYouTubeArtist(BaseModel):
+class LibraryEntry(ApiModel):
+    """A song's copy in the library: ready, still processing, or failed."""
+
+    status: Literal["ready", "processing", "failed"]
+    songId: str
+
+
+class SongFromYouTubeArtist(ApiModel):
     """One credited artist, as YouTube Music lists them."""
 
     name: str = Field(..., max_length=200)
-    # YouTube Music channel id ("UC..."), when the result had one
     id: Optional[str] = Field(None, max_length=100)
+    """YouTube Music channel id ("UC..."), when the result had one"""
 
 
 class SongFromYouTubeRequest(BaseModel):
@@ -111,8 +120,8 @@ class SongFromYouTubeRequest(BaseModel):
         return v.strip() or None if v else None
 
 
-class SongFromYouTubeResponse(BaseModel):
+class SongFromYouTubeResponse(ApiModel):
     songId: str
     jobId: str
-    # True when this restarted the song's failed copy instead of adding one
     restarted: bool
+    """True when this restarted the song's failed copy instead of adding one"""

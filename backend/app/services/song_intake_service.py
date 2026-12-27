@@ -31,6 +31,7 @@ from app.api.dependencies import RequesterContext
 from app.db.models import JobStep
 from app.db.models.song import DbSong
 from app.repositories.song_repository import SongRepository
+from app.schemas.job import JobData
 from app.services.artist_parsing import ArtistCredit, artist_credit
 from app.services.demo_service import enforce_demo_download_quota
 from app.services.file_service import FileService
@@ -307,18 +308,17 @@ def job_created_event(
     title: Optional[str],
     session_id: Optional[str],
     step: JobStep = JobStep.DOWNLOAD,
-) -> Dict[str, Any]:
+) -> JobData:
     """The job a `job_created` broadcast carries for a newly queued job."""
-    return {
-        "id": job_id,
-        "song_id": song_id,
-        "status": "pending",
-        "step": step.value,
-        "progress": 0,
-        "artist": artist,
-        "title": title,
-        "owner_tag": session_owner_tag(session_id),
-    }
+    return JobData(
+        id=job_id,
+        song_id=song_id,
+        status="pending",
+        step=step.value,
+        artist=artist,
+        title=title,
+        owner_tag=session_owner_tag(session_id),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -333,7 +333,7 @@ class SongAdd:
     song_id: str
     job_id: str
     restarted: bool
-    event: Dict[str, Any]
+    event: JobData
 
 
 def add_song_from_youtube(

@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/albums", tags=["albums"])
 
 
-@router.get("/{album_id}/cover")
+@router.get("/{album_id}/cover", response_class=FileResponse)
 def get_album_cover(album_id: int, db: Session = Depends(get_db, scope="function")):
     """Serve the cached album cover art.
 

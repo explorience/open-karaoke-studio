@@ -2,6 +2,7 @@
 Pytest configuration and shared fixtures for Open Karaoke Studio backend tests.
 """
 
+import atexit
 import os
 import shutil
 import sys
@@ -10,16 +11,24 @@ from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.orm import close_all_sessions
 
-# Point the app's global engine at a throwaway SQLite file BEFORE any app
-# module is imported: app/db/database.py builds its engine from
-# config.DATABASE_URL at import time, and code that uses SessionLocal or
-# get_db_session() directly (jobs, repositories, several API modules) bypasses
-# FastAPI dependency overrides entirely. Without this, those paths write to
-# the real development database.
-_TEST_DB_FD, _TEST_DB_PATH = tempfile.mkstemp(prefix="okstudio-tests-", suffix=".db")
-os.close(_TEST_DB_FD)
-os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_PATH}"
+# Add the backend path for imports
+backend_path = str(Path(__file__).parent.parent)
+if backend_path not in sys.path:
+    sys.path.insert(0, backend_path)
+
+from tests.postgres import start_test_database
+
+# Point the app's global engine at a throwaway database BEFORE any app module is
+# imported: app/db/database.py builds its engine from config.DATABASE_URL at
+# import time, and code that uses SessionLocal or get_db_session() directly
+# (jobs, repositories, several API modules) bypasses FastAPI dependency
+# overrides entirely. Without this, those paths write to the real development
+# database.
+os.environ["DATABASE_URL"], _remove_test_database = start_test_database()
+atexit.register(_remove_test_database)
 
 # Same for the song library: BaseConfig reads LIBRARY_DIR at import time, and
 # endpoints like POST /api/songs create a song folder through FileService. Left
@@ -33,11 +42,6 @@ os.environ["LIBRARY_DIR"] = _TEST_LIBRARY_DIR
 _TEST_LOG_DIR = tempfile.mkdtemp(prefix="okstudio-tests-logs-")
 os.environ["LOG_DIR"] = _TEST_LOG_DIR
 
-# Add the backend path for imports
-backend_path = str(Path(__file__).parent.parent)
-if backend_path not in sys.path:
-    sys.path.insert(0, backend_path)
-
 from app.db.database import SessionLocal as _SessionLocal
 from app.db.database import engine as _global_engine
 from app.db.models import Base
@@ -45,6 +49,27 @@ from app.db.models import Base
 # Alembic manages the real schema, but the throwaway test database needs its
 # tables created directly.
 Base.metadata.create_all(_global_engine)
+
+
+def _empty_all_tables_sql() -> str:
+    """One statement batch that empties every table and restarts its ids.
+
+    DELETE, child tables first, is far quicker than TRUNCATE on the near-empty
+    tables a test leaves behind.
+    """
+    tables = list(reversed(Base.metadata.sorted_tables))
+    statements = [f'DELETE FROM "{table.name}"' for table in tables]
+    statements += [
+        f"SELECT setval(pg_get_serial_sequence('{table.name}', "
+        f"'{column.name}'), 1, false)"
+        for table in tables
+        for column in table.primary_key
+        if table.autoincrement_column is column
+    ]
+    return "; ".join(statements)
+
+
+_EMPTY_ALL_TABLES = _empty_all_tables_sql()
 
 
 @pytest.fixture(autouse=True)
@@ -55,10 +80,10 @@ def _clean_global_db():
     instead of an overridden get_db dependency.
     """
     yield
-    with _global_engine.connect() as conn:
-        for table in reversed(Base.metadata.sorted_tables):
-            conn.execute(table.delete())
-        conn.commit()
+    # A session a test left open holds locks that would block the truncate.
+    close_all_sessions()
+    with _global_engine.begin() as conn:
+        conn.exec_driver_sql(_EMPTY_ALL_TABLES)
 
 
 @pytest.fixture(autouse=True)
@@ -76,17 +101,14 @@ def _no_real_celery():
     with (
         patch.object(celery, "send_task", MagicMock(name="send_task")),
         patch.object(celery.control, "revoke", MagicMock(name="revoke")),
+        # The same broker holds the keys that mark a song step as in flight.
+        patch("app.jobs.song_steps._redis", MagicMock(name="redis")),
     ):
         yield
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Remove the throwaway test database file (and SQLite sidecars) and library."""
-    for suffix in ("", "-wal", "-shm"):
-        try:
-            os.unlink(_TEST_DB_PATH + suffix)
-        except FileNotFoundError:
-            pass
+    """Remove the throwaway library and log folders."""
     shutil.rmtree(_TEST_LIBRARY_DIR, ignore_errors=True)
     shutil.rmtree(_TEST_LOG_DIR, ignore_errors=True)
 
@@ -125,6 +147,7 @@ def create_test_app():
         sessions_router,
         songs_router,
         users_router,
+        youtube_account_router,
         youtube_music_router,
         youtube_router,
     )
@@ -159,6 +182,7 @@ def create_test_app():
     test_app.include_router(jobs_router)
     test_app.include_router(sessions_router)
     test_app.include_router(queue_router)
+    test_app.include_router(youtube_account_router)
     test_app.include_router(youtube_router)
     test_app.include_router(youtube_music_router)
     test_app.include_router(lyrics_router)

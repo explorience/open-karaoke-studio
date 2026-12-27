@@ -16,6 +16,13 @@ URLs (`/thumbnail`, `/download/{track_type}`, album covers, artist images) don't
 `<audio>` can't send headers. A song's id is a random UUID, and you only learn one through the
 authenticated reads. The library-maintenance routes listed at the end are admin-only.
 
+## Song shapes
+
+Lists (all songs, search, by-artist, by-show, failed songs, a performer's history) send each
+song **without its lyrics text**: word timing alone averages 25 KB a song. They give
+`lyricsType` instead: `"word-synced"`, `"synced"`, `"plain"` or `null`. For the text, ask for
+the song itself, which adds `plainLyrics`, `syncedLyrics` and `wordSyncedLyrics`.
+
 ## Endpoints
 
 ### List Songs
@@ -54,8 +61,7 @@ Returns a JSON **array** of song objects:
     "videoIsAlbumArt": true,
     "year": 2024,
     "albumCoverUrl": "/api/albums/12/cover",
-    "plainLyrics": "Lyrics text...",
-    "syncedLyrics": "[00:12.00] First line...",
+    "lyricsType": "synced",
     "lyricsHandPicked": false,
     "lyricsFromTranscript": false,
     "engineType": "three_track",
@@ -232,6 +238,7 @@ GET /api/songs/{song_id}
   "videoIsAlbumArt": true,
   "year": 2024,
   "releaseDate": "2024-03-01",
+  "lyricsType": "synced",
   "plainLyrics": "Lyrics text...",
   "syncedLyrics": "[00:12.00] First line...",
   "wordSyncedLyrics": null,

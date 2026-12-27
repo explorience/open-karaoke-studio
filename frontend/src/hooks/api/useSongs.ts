@@ -7,7 +7,7 @@ import {
   useApiMutation,
   handleUnauthorized,
 } from "./useApi";
-import { Song, SongProcessingStatus } from "../../types/Song";
+import { Song, SongDetail, SongProcessingStatus } from "../../types/Song";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { createLogger } from "@/lib/logger";
 import { useAuthStore } from "@/stores/authStore";
@@ -45,13 +45,20 @@ export function useSongs() {
    * Pass params as an object: { limit, offset, sort_by, direction, ... }
    * If 'q' parameter is provided, automatically routes to the search endpoint
    */
-  const useSongs = (params: Record<string, any> = {}, options = {}) => {
+  const useSongs = (
+    params: Record<string, string | number | boolean | undefined> = {},
+    options = {},
+  ) => {
     // If search query is provided, use the search endpoint
-    const isSearch = params.q && params.q.trim().length > 0;
+    const isSearch = String(params.q ?? "").trim().length > 0;
     const endpoint = isSearch ? "songs/search" : "songs";
 
     const queryString = Object.keys(params).length
-      ? `${endpoint}?${new URLSearchParams(params).toString()}`
+      ? `${endpoint}?${new URLSearchParams(
+          Object.entries(params)
+            .filter(([, value]) => value !== undefined)
+            .map(([key, value]) => [key, String(value)]),
+        ).toString()}`
       : endpoint;
 
     // Use params as part of the query key for caching, include endpoint type
@@ -101,7 +108,7 @@ export function useSongs() {
    * Get a specific song by ID
    */
   const useSong = (id: string, options = {}) => {
-    return useApiQuery<Song, ReturnType<typeof QUERY_KEYS.song>>(
+    return useApiQuery<SongDetail, ReturnType<typeof QUERY_KEYS.song>>(
       QUERY_KEYS.song(id),
       `songs/${id}`,
       {
@@ -119,7 +126,7 @@ export function useSongs() {
     (id: string) =>
       queryClient.fetchQuery({
         queryKey: QUERY_KEYS.song(id),
-        queryFn: () => apiGet<Song>(`songs/${id}`),
+        queryFn: () => apiGet<SongDetail>(`songs/${id}`),
       }),
     [queryClient],
   );
@@ -148,7 +155,7 @@ export function useSongs() {
    * Update a song
    */
   const useUpdateSong = () => {
-    return useApiMutation<Song, Partial<Song> & { id: string }>(
+    return useApiMutation<SongDetail, Partial<SongDetail> & { id: string }>(
       "songs/:id",
       "patch",
       {
@@ -157,13 +164,13 @@ export function useSongs() {
           await queryClient.cancelQueries({ queryKey: QUERY_KEYS.song(id) });
 
           // Save previous song
-          const previousSong = queryClient.getQueryData<Song>(
+          const previousSong = queryClient.getQueryData<SongDetail>(
             QUERY_KEYS.song(id),
           );
 
           // Optimistically update the song
           if (previousSong) {
-            queryClient.setQueryData<Song>(QUERY_KEYS.song(id), {
+            queryClient.setQueryData<SongDetail>(QUERY_KEYS.song(id), {
               ...previousSong,
               ...updates,
             });
@@ -175,7 +182,7 @@ export function useSongs() {
           return { previousSong };
         },
         onError: (_err, variables, context: unknown) => {
-          const ctx = context as { previousSong?: Song } | undefined;
+          const ctx = context as { previousSong?: SongDetail } | undefined;
           if (ctx?.previousSong) {
             queryClient.setQueryData(
               QUERY_KEYS.song(variables.id),

@@ -4,8 +4,12 @@ import json
 from contextlib import contextmanager
 from unittest.mock import patch
 
+import pytest
+
 from app.db.database import SessionLocal
 from app.db.models import DbSong
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 LRC = "\n".join(
     [

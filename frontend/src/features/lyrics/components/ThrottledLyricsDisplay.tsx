@@ -21,8 +21,8 @@ interface LyricsDisplayProps {
   songId?: string;
   songTitle?: string;
   songArtist?: string;
-  songAlbum?: string;
-  songDuration?: number; // in seconds
+  songAlbum?: string | null;
+  songDuration?: number | null; // in seconds
   // Optional seek callback for clicking on lyrics
   onSeek?: (timeSeconds: number) => void;
 }

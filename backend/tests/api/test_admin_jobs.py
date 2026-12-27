@@ -6,6 +6,7 @@ from datetime import timedelta
 from unittest.mock import Mock, patch
 
 import pytest
+from tests.factories import artist_credits_report
 
 from app.db.models import BatchRun, DbAlbum, DbArtist, DbSong, DbSongArtist
 from app.jobs._batch_runs import RunTracker, tracked_run
@@ -187,8 +188,10 @@ class TestListJobs:
             "lyrics_alignment",
             "artist_credits",
             "lrc_offset",
+            "lyrics_heard",
             "long_lyric_lines",
             "audio_source",
+            "redo_ai_lyrics",
         }
 
     def test_long_lyric_lines_counts_songs_with_a_line_too_long(self, client, db):
@@ -466,13 +469,13 @@ class TestRunReport:
     def test_returns_the_saved_report(self, client, db):
         run = BatchRunRepository(db).create("artist_credits", "preview")
         run.status = "done"
-        run.report = {"mode": "preview"}
+        run.report = artist_credits_report()
         db.commit()
 
         resp = client.get(f"/api/admin/jobs/runs/{run.id}/report")
 
         assert resp.status_code == 200
-        assert resp.json()["report"] == {"mode": "preview"}
+        assert resp.json()["report"] == artist_credits_report()
         assert resp.json()["run"]["hasReport"] is True
 
     def test_a_run_without_one_is_404(self, client, db):

@@ -38,7 +38,6 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
     RequesterContext,
-    get_current_user,
     get_db,
     require_admin,
     require_host_or_session_member,
@@ -60,9 +59,23 @@ from app.db.models.song import DbSong, in_songbook
 from app.db.models.song_artist import DbSongArtist
 from app.db.models.user import User
 from app.repositories.song_repository import SongRepository
+from app.schemas.artist import ArtistListResponse, ShowListResponse
+from app.schemas.common import MessageResponse
+from app.schemas.job import JobQueuedResponse, ReprocessResponse
+from app.schemas.library import (
+    BulkDeleteResponse,
+    DuplicatesResponse,
+    FingerprintAppliedResponse,
+    FingerprintDispatchedResponse,
+    FingerprintLookupResponse,
+    FingerprintSkippedResponse,
+    LibraryAuditResponse,
+    VocalRangeResponse,
+)
 from app.schemas.song import (
     ArtistInfo,
     ArtistSearchResponse,
+    ArtistSongsResponse,
     BulkDeleteGhostsRequest,
     BulkDeleteOrphansRequest,
     FingerprintApplyRequest,
@@ -70,12 +83,15 @@ from app.schemas.song import (
     MetadataAuditResponse,
     MetadataIssue,
     PaginationInfo,
+    ReplacementValidationResponse,
+    ShowSongsResponse,
     SongCreateRequest,
     SongFromUploadResponse,
     SongReplaceYouTubeRequest,
     SongReprocessRequest,
     SongResponse,
     SongSearchResponse,
+    SongSummary,
     SongUpdateRequest,
 )
 from app.schemas.youtube import SongFromYouTubeRequest, SongFromYouTubeResponse
@@ -118,7 +134,7 @@ router = APIRouter(prefix="/api/songs", tags=["songs"])
 
 @router.get(
     "",
-    response_model=List[SongResponse],
+    response_model=List[SongSummary],
     dependencies=[Depends(require_host_or_session_member)],
 )
 def get_songs(
@@ -152,7 +168,7 @@ def get_songs(
             songbook_only=True,
         )
 
-        response_data = [song.to_dict() for song in songs]
+        response_data = [song.to_summary_dict() for song in songs]
         logger.debug("Returning %d songs.", len(response_data))
         return response_data
 
@@ -259,7 +275,7 @@ def search_songs(
                     ArtistInfo(
                         artist=display_name or name,
                         songCount=count,
-                        songs=[song.to_dict() for song in songs],
+                        songs=[song.to_summary_dict() for song in songs],
                     )
                 )
 
@@ -292,7 +308,7 @@ def search_songs(
             songs = base_query.offset(offset).limit(limit).all()
 
             return SongSearchResponse(
-                songs=[song.to_dict() for song in songs],
+                songs=[song.to_summary_dict() for song in songs],
                 pagination=PaginationInfo(
                     total=total_count,
                     limit=limit,
@@ -306,7 +322,11 @@ def search_songs(
         raise HTTPException(status_code=500, detail=f"Failed to search songs: {str(e)}")
 
 
-@router.get("/artists", dependencies=[Depends(require_host_or_session_member)])
+@router.get(
+    "/artists",
+    dependencies=[Depends(require_host_or_session_member)],
+    response_model=ArtistListResponse,
+)
 def get_artists(
     search: Optional[str] = Query(None, description="Search term to filter artists"),
     limit: Optional[int] = Query(None, ge=1, le=500),
@@ -412,7 +432,11 @@ def get_artists(
         raise HTTPException(status_code=500, detail=f"Failed to get artists: {str(e)}")
 
 
-@router.get("/shows", dependencies=[Depends(require_host_or_session_member)])
+@router.get(
+    "/shows",
+    dependencies=[Depends(require_host_or_session_member)],
+    response_model=ShowListResponse,
+)
 def get_shows(
     search: Optional[str] = Query(None, description="Search term to filter shows"),
     db: Session = Depends(get_db),
@@ -449,7 +473,9 @@ def get_shows(
 
 
 @router.get(
-    "/by-artist/{artist_id}", dependencies=[Depends(require_host_or_session_member)]
+    "/by-artist/{artist_id}",
+    response_model=ArtistSongsResponse,
+    dependencies=[Depends(require_host_or_session_member)],
 )
 def get_songs_by_artist(
     artist_id: int,
@@ -505,7 +531,7 @@ def get_songs_by_artist(
         rows = base_query.offset(offset).limit(limit).all()
 
         return {
-            "songs": [{**song.to_dict(), "role": role} for song, role in rows],
+            "songs": [{**song.to_summary_dict(), "role": role} for song, role in rows],
             "artist": {
                 "id": artist.id,
                 "name": artist.display_name or artist.name,
@@ -530,7 +556,9 @@ def get_songs_by_artist(
 
 
 @router.get(
-    "/by-show/{show_name}", dependencies=[Depends(require_host_or_session_member)]
+    "/by-show/{show_name}",
+    response_model=ShowSongsResponse,
+    dependencies=[Depends(require_host_or_session_member)],
 )
 def get_songs_by_show(
     show_name: str,
@@ -576,7 +604,7 @@ def get_songs_by_show(
         songs = base_query.offset(offset).limit(limit).all()
 
         return {
-            "songs": [song.to_dict() for song in songs],
+            "songs": [song.to_summary_dict() for song in songs],
             "show": show_name,
             "pagination": {
                 "total": total_count,
@@ -596,7 +624,7 @@ def get_songs_by_show(
         )
 
 
-@router.get("/by-fingerprint-status", response_model=List[SongResponse])
+@router.get("/by-fingerprint-status", response_model=List[SongSummary])
 def get_songs_by_fingerprint_status(
     status: str = Query(..., description="acoustid_fingerprint_status value"),
     limit: int = Query(500, ge=1, le=2000),
@@ -623,10 +651,10 @@ def get_songs_by_fingerprint_status(
         limit=limit,
         offset=offset,
     )
-    return [song.to_dict() for song in songs]
+    return [song.to_summary_dict() for song in songs]
 
 
-@router.get("/library-audit")
+@router.get("/library-audit", response_model=LibraryAuditResponse)
 def get_library_audit(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -863,7 +891,7 @@ def get_metadata_audit(
     )
 
 
-@router.delete("/orphan/{dir_name}", status_code=200)
+@router.delete("/orphan/{dir_name}", status_code=200, response_model=MessageResponse)
 def delete_orphaned_directory(
     dir_name: str,
     db: Session = Depends(get_db),
@@ -902,7 +930,7 @@ def delete_orphaned_directory(
     return {"message": f"Orphaned directory '{dir_name}' deleted successfully"}
 
 
-@router.delete("/orphan-bulk", status_code=200)
+@router.delete("/orphan-bulk", status_code=200, response_model=BulkDeleteResponse)
 def bulk_delete_orphaned_directories(
     request: BulkDeleteOrphansRequest = Body(...),
     db: Session = Depends(get_db),
@@ -948,7 +976,7 @@ def bulk_delete_orphaned_directories(
     return {"deleted": deleted, "skipped": skipped}
 
 
-@router.delete("/ghost-bulk", status_code=200)
+@router.delete("/ghost-bulk", status_code=200, response_model=BulkDeleteResponse)
 def bulk_delete_ghost_records(
     request: BulkDeleteGhostsRequest = Body(...),
     db: Session = Depends(get_db),
@@ -974,7 +1002,7 @@ def bulk_delete_ghost_records(
     return {"deleted": deleted, "skipped": skipped}
 
 
-@router.get("/duplicates")
+@router.get("/duplicates", response_model=DuplicatesResponse)
 def get_duplicate_songs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -1328,7 +1356,7 @@ def update_song(
         raise HTTPException(status_code=500, detail=f"Failed to update song: {str(e)}")
 
 
-@router.delete("/{song_id}")
+@router.delete("/{song_id}", response_model=MessageResponse)
 def delete_song(
     song_id: str,
     db: Session = Depends(get_db),
@@ -1368,7 +1396,7 @@ def delete_song(
         raise HTTPException(status_code=500, detail=f"Failed to delete song: {str(e)}")
 
 
-@router.get("/{song_id}/thumbnail")
+@router.get("/{song_id}/thumbnail", response_class=FileResponse)
 def get_thumbnail(song_id: str, db: Session = Depends(get_db, scope="function")):
     """
     Serve the thumbnail image for a song, auto-detecting format.
@@ -1418,7 +1446,7 @@ def get_thumbnail(song_id: str, db: Session = Depends(get_db, scope="function"))
         )
 
 
-@router.get("/{song_id}/download/{track_type}")
+@router.get("/{song_id}/download/{track_type}", response_class=FileResponse)
 def download_song_track(
     song_id: str,
     track_type: str,
@@ -1492,7 +1520,7 @@ def download_song_track(
         )
 
 
-@router.post("/{song_id}/reprocess", status_code=202)
+@router.post("/{song_id}/reprocess", status_code=202, response_model=ReprocessResponse)
 def reprocess_song(
     song_id: str,
     request: SongReprocessRequest,
@@ -1597,7 +1625,7 @@ def reprocess_song(
         )
 
 
-@router.post("/{song_id}/fingerprint/lookup")
+@router.post("/{song_id}/fingerprint/lookup", response_model=FingerprintLookupResponse)
 def lookup_song_fingerprint(
     song_id: str,
     db: Session = Depends(get_db),
@@ -1640,7 +1668,7 @@ def lookup_song_fingerprint(
     return {"candidates": candidates}
 
 
-@router.post("/{song_id}/fingerprint/apply")
+@router.post("/{song_id}/fingerprint/apply", response_model=FingerprintAppliedResponse)
 def apply_song_fingerprint(
     song_id: str,
     request: FingerprintApplyRequest,
@@ -1663,7 +1691,10 @@ def apply_song_fingerprint(
     return {"status": "applied"}
 
 
-@router.post("/{song_id}/fingerprint/suggestion/accept")
+@router.post(
+    "/{song_id}/fingerprint/suggestion/accept",
+    response_model=FingerprintAppliedResponse,
+)
 def accept_fingerprint_suggestion(
     song_id: str,
     db: Session = Depends(get_db),
@@ -1734,7 +1765,11 @@ def _apply_picked_recording(
     search_lyrics_again(song_id)
 
 
-@router.post("/{song_id}/skip-fingerprint", status_code=200)
+@router.post(
+    "/{song_id}/skip-fingerprint",
+    status_code=200,
+    response_model=FingerprintSkippedResponse,
+)
 def skip_fingerprint(
     song_id: str,
     db: Session = Depends(get_db),
@@ -1760,7 +1795,9 @@ def skip_fingerprint(
     return {"status": "skipped"}
 
 
-@router.post("/{song_id}/analyze-vocal-range", status_code=200)
+@router.post(
+    "/{song_id}/analyze-vocal-range", status_code=200, response_model=VocalRangeResponse
+)
 def analyze_vocal_range(
     song_id: str,
     db: Session = Depends(get_db),
@@ -1816,7 +1853,11 @@ def analyze_vocal_range(
     }
 
 
-@router.post("/{song_id}/fingerprint", status_code=202)
+@router.post(
+    "/{song_id}/fingerprint",
+    status_code=202,
+    response_model=FingerprintDispatchedResponse,
+)
 def fingerprint_single_song_endpoint(
     song_id: str,
     db: Session = Depends(get_db),
@@ -1831,7 +1872,11 @@ def fingerprint_single_song_endpoint(
     return {"taskId": task.id, "status": "dispatched"}
 
 
-@router.post("/{song_id}/validate-youtube-replacement", status_code=200)
+@router.post(
+    "/{song_id}/validate-youtube-replacement",
+    status_code=200,
+    response_model=ReplacementValidationResponse,
+)
 def validate_youtube_replacement(
     song_id: str,
     request: SongReplaceYouTubeRequest,
@@ -1843,7 +1888,6 @@ def validate_youtube_replacement(
     import uuid
     from pathlib import Path
 
-    from app.schemas.song import ReplacementValidationResponse
     from app.services.acoustid_service import AcoustIdService
     from app.services.youtube_service import YouTubeService
 
@@ -1927,7 +1971,11 @@ def validate_youtube_replacement(
         raise HTTPException(status_code=500, detail=f"Validation failed: {str(e)}")
 
 
-@router.post("/{song_id}/validate-upload-replacement", status_code=200)
+@router.post(
+    "/{song_id}/validate-upload-replacement",
+    status_code=200,
+    response_model=ReplacementValidationResponse,
+)
 def validate_upload_replacement(
     song_id: str,
     audio_file: UploadFile = File(...),
@@ -1939,7 +1987,6 @@ def validate_upload_replacement(
     import tempfile
     from pathlib import Path
 
-    from app.schemas.song import ReplacementValidationResponse
     from app.services.acoustid_service import AcoustIdService
 
     song_repo = SongRepository(db)
@@ -2020,7 +2067,9 @@ def _format_validation_message(status: str, score: Optional[float]) -> str:
         return f"? Unknown validation status: {status}"
 
 
-@router.post("/{song_id}/replace-youtube", status_code=202)
+@router.post(
+    "/{song_id}/replace-youtube", status_code=202, response_model=JobQueuedResponse
+)
 def replace_song_youtube(
     song_id: str,
     request: SongReplaceYouTubeRequest,
@@ -2045,7 +2094,7 @@ def replace_song_youtube(
     return {"jobId": job_id, "status": "pending"}
 
 
-@router.post("/{song_id}/retry", status_code=202)
+@router.post("/{song_id}/retry", status_code=202, response_model=JobQueuedResponse)
 def retry_failed_song(
     song_id: str,
     db: Session = Depends(get_db),
@@ -2098,7 +2147,9 @@ def retry_failed_song(
     return {"jobId": job_id, "status": "pending"}
 
 
-@router.post("/{song_id}/replace-upload", status_code=202)
+@router.post(
+    "/{song_id}/replace-upload", status_code=202, response_model=JobQueuedResponse
+)
 def replace_song_upload(
     song_id: str,
     audio_file: UploadFile = File(...),

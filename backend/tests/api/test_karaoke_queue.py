@@ -7,8 +7,12 @@ timestamp now that karaoke_queue.created_at exists.
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import pytest
+
 from app.db.models import DbSong, KaraokeQueueItem, KaraokeSession, SessionPerformer
 from app.utils.clock import utc_now
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 HOST_USER_ID = 1
 

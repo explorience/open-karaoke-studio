@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Filled-in lyrics</title>
+<style>
+  body { background:#14131a; color:#eceaf2; font:16px/1.5 system-ui,sans-serif; margin:0 auto; max-width:820px; padding:24px 20px 120px }
+  h1 { font-size:24px; margin:0 0 4px } h2 { font-size:20px; margin:40px 0 8px }
+  p { color:#b5b1c2; margin:4px 0 }
+  article { background:#201e29; border:2px solid transparent; border-radius:10px; padding:16px; margin:12px 0 }
+  article.done { border-color:#3d6b52 }
+  .top { display:flex; justify-content:space-between; gap:12px; color:#b5b1c2; font-size:14px }
+  .line { font-size:20px; padding:4px 10px; border-radius:6px; color:#8b8799; display:flex; justify-content:space-between; gap:12px; align-items:center }
+  .line.filled { color:#eceaf2; border-left:4px solid #e0a63a }
+  .line.now { background:#3a3550; color:#fff }
+  .line.wrong span { text-decoration:line-through; color:#ff8d8d }
+  .line small { display:block; font-size:13px; color:#a19db0 }
+  button { font:inherit; color:#eceaf2; background:#35313f; border:0; border-radius:7px; padding:8px 14px; cursor:pointer }
+  button:hover { background:#474254 } button:focus-visible, input:focus-visible { outline:2px solid #fff }
+  button.play { background:#6a4fd0 } button.on { background:#2f7d55 }
+  .line button { font-size:13px; padding:3px 9px; flex:none }
+  .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center }
+  input { font:inherit; font-size:14px; flex:1; min-width:160px; background:#14131a; color:#eceaf2; border:1px solid #474254; border-radius:7px; padding:8px }
+  footer { position:fixed; inset:auto 0 0; background:#201e29; border-top:1px solid #474254; padding:12px 20px; display:flex; gap:16px; justify-content:center; align-items:center }
+</style>
+<h1>Filled-in lyrics</h1>
+<p>Lines with an orange edge were added. Grey lines are the ones before and after. Lines light up when they'd be sung.</p>
+<p>Answers save as you go. Tell Claude when you're done.</p>
+<main></main>
+<footer><span id="count"></span><span id="saved" role="status"></span></footer>
+<audio></audio>
+<script type="module">
+const moments = /*DATA*/[];
+const ASK = {
+  repeat: ["A line from the song's lyrics, added here. Is it what they sing?", ["All right", "Some wrong", "All wrong"]],
+  guess: ["The AI's own words. Better than a blank screen?", ["Yes", "No"]],
+  blank: ["Nothing shown here. What do you hear?", ["Words", "Just oohs", "No singing"]],
+};
+const STORE = "filled-lyrics";
+let answers = {};
+try { answers = JSON.parse(localStorage.getItem(STORE)) || {}; } catch {}
+try { answers = { ...answers, ...(await (await fetch("/answers")).json()) }; } catch {}
+let ready = false, timer;
+async function send() {
+  const saved = document.getElementById("saved");
+  try {
+    const r = await fetch("/answers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answers) });
+    if (!r.ok) throw 0;
+    saved.textContent = "Saved";
+  } catch {
+    saved.textContent = "Not saved, trying again";
+    clearTimeout(timer);
+    timer = setTimeout(send, 3000);
+  }
+}
+const audio = document.querySelector("audio"), main = document.querySelector("main");
+let playing = null;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+const clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+
+function save() {
+  try { localStorage.setItem(STORE, JSON.stringify(answers)); } catch {}
+  document.getElementById("count").textContent = moments.filter(m => answers[m.key]?.answer).length + " of " + moments.length + " answered";
+  if (ready) { clearTimeout(timer); timer = setTimeout(send, 400); }
+}
+let song = "";
+for (const m of moments) {
+  if (m.song !== song) main.append(el("h2", "", song = m.song));
+  const card = el("article"), top = el("div", "top"), row = el("div", "row"), answerRow = el("div", "row");
+  const [question, choices] = ASK[m.kind];
+  top.append(el("span", "", question), el("span", "", clock(m.start)));
+  card.append(top);
+  const get = () => answers[m.key] ??= { wrong: [] };
+  const rows = m.lines.map((l, i) => {
+    const line = el("div", "line" + (l.filled ? " filled" : "")), words = el("div");
+    words.append(el("span", "", l.text || "(blank)"));
+    if (l.filled && m.kind === "repeat") words.append(el("small", "", l.audio ? "The AI transcript has nothing here" : "AI heard: " + l.heard));
+    line.append(words);
+    if (l.filled && m.kind === "repeat" && m.lines.filter(x => x.filled).length > 1) {
+      const b = el("button", "", "Wrong");
+      b.onclick = () => {
+        const a = get();
+        a.wrong = a.wrong.includes(i) ? a.wrong.filter(x => x !== i) : [...a.wrong, i];
+        a.answer = a.wrong.length ? "Some wrong" : undefined;
+        draw();
+      };
+      line.append(b);
+    }
+    card.append(line);
+    return line;
+  });
+  const players = [["Play", "full"], ["Vocals only", "vocals"]].map(([label, kind]) => {
+    const b = el("button", "play", label);
+    b.onclick = () => {
+      const stop = playing?.button === b && !audio.paused;
+      reset();
+      if (stop) return;
+      playing = { m, rows, button: b, label };
+      b.textContent = "Stop";
+      audio.src = m[kind];
+      audio.play();
+    };
+    return b;
+  });
+  row.append(...players);
+  const buttons = choices.map(c => {
+    const b = el("button", "", c);
+    b.onclick = () => { const a = get(); a.answer = a.answer === c ? undefined : c; if (c !== "Some wrong") a.wrong = []; draw(); };
+    return b;
+  });
+  const note = el("input");
+  note.placeholder = "What's really sung, if you can tell";
+  note.setAttribute("aria-label", note.placeholder);
+  note.value = answers[m.key]?.note || "";
+  note.oninput = () => { get().note = note.value; save(); };
+  answerRow.append(...buttons, note);
+  card.append(row, answerRow);
+  main.append(card);
+  function draw() {
+    const a = answers[m.key];
+    buttons.forEach((b, i) => b.classList.toggle("on", a?.answer === choices[i]));
+    rows.forEach((r, i) => r.classList.toggle("wrong", !!a?.wrong?.includes(i)));
+    card.classList.toggle("done", !!a?.answer);
+    save();
+  }
+  draw();
+}
+function reset() {
+  audio.pause();
+  if (!playing) return;
+  playing.button.textContent = playing.label;
+  playing.rows.forEach(r => r.classList.remove("now"));
+  playing = null;
+}
+audio.onended = reset;
+(function tick() {
+  if (playing) playing.m.lines.forEach((l, i) => playing.rows[i].classList.toggle("now", audio.currentTime >= l.start && audio.currentTime < l.end));
+  requestAnimationFrame(tick);
+})();
+ready = true;
+</script>
+</html>

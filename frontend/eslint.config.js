@@ -86,6 +86,19 @@ export default tseslint.config(
           ...ACCENT_AS_HOVER,
         ]),
       ],
+      // An argument a signature has to declare but the body ignores starts with _.
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
+  },
+  // Fast refresh matters for app screens. shadcn components export their
+  // variants beside the component, and test helpers are never hot-reloaded.
+  {
+    files: [
+      'src/components/ui/**',
+      'src/test/**',
+      'src/contexts/**',
+      'src/features/lyrics/components/KaraokeLyricsRenderer.tsx',
+    ],
+    rules: { 'react-refresh/only-export-components': 'off' },
   },
 )

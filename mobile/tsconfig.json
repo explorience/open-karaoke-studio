@@ -1,0 +1,22 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "types": ["jest", "node", "expo/types"],
+    // Read resolveShared.js first: `paths` mirrors it. The package entries are
+    // there so types imported by the web app's files come from this app.
+    "paths": {
+      "@/*": ["./src/*", "../frontend/src/*"],
+      "@web/*": ["../frontend/src/*"],
+      "sonner": ["./src/lib/toast"],
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
+      "@tanstack/react-query": ["./node_modules/@tanstack/react-query"],
+      "zustand": ["./node_modules/zustand"],
+      "zustand/react/shallow": ["./node_modules/zustand/react/shallow"],
+      "zustand/middleware": ["./node_modules/zustand/middleware"],
+      "loglevel": ["./node_modules/loglevel"]
+    }
+  },
+  "include": ["app", "src", "test", ".expo/types/**/*.ts", "expo-env.d.ts"]
+}

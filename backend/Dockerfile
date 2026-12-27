@@ -17,26 +17,23 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app/backend
 
-# Install heavy/stable dependencies first (these rarely change)
-# This layer gets cached and won't rebuild when requirements.txt changes
+# Versions come from requirements.lock, so every build installs the same packages.
+# torch and torchaudio are pinned here instead: they come from PyTorch's own index.
+# This layer gets cached and won't rebuild when the requirements change.
 RUN pip install --no-cache-dir \
-    torch torchaudio \
-    --index-url https://download.pytorch.org/whl/cu128 \
-    && pip install --no-cache-dir \
-    "numpy<2.0.0" \
-    librosa \
-    soundfile
+    torch==2.8.0 torchaudio==2.8.0 \
+    --index-url https://download.pytorch.org/whl/cu128
 
 # The ML stack (WhisperX, Demucs, audio-separator, ...) in a layer of its own, so a
-# change to requirements.txt doesn't reinstall it. Only a change to
-# requirements-ml.txt reruns this.
-COPY requirements-ml.txt .
-RUN pip install --no-cache-dir -r requirements-ml.txt
+# change to requirements.txt doesn't reinstall it. A change to requirements-ml.txt
+# or requirements.lock reruns this.
+COPY requirements-ml.txt requirements.lock ./
+RUN pip install --no-cache-dir -r requirements-ml.txt -c requirements.lock
 
 # Everything else is small and quick to reinstall. Test and lint tools
 # (requirements-dev.txt) stay out of the image.
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt -c requirements.lock
 
 # Copy backend code
 COPY . .
@@ -45,7 +42,8 @@ COPY . .
 ENV PYTHONPATH=/app/backend
 
 # Environment variables for PyTorch/CUDA compatibility
-ENV PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:128
+# (not max_split_size_mb: it makes PyTorch 2.8 segfault, see run_celery.sh)
+ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 ENV OMP_NUM_THREADS=1
 
 # Add entrypoint script
