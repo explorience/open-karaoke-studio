@@ -157,6 +157,12 @@ reconnects whenever those change. After a `1008` it waits for new credentials in
 | `presence_acknowledged` | Reply to this device's own `presence` report: the roster seat it's linked to (`null` for the stage or a device that never gave a name) | `{ performer_id: number \| null }` |
 | `presence_updated` | Broadcast to the session when any linked phone's presence changes, and when one disconnects | `{ performers: PerformerPresence[] }` |
 
+##### Stage Role
+
+| Type | Description | Payload |
+|------|-------------|---------|
+| `stage_role` | Whether this tab is the stage. Sent only to tabs that sent `claim_stage`, on every change. `stage_connected` is false while the stage's own tab is away and its place is being kept | `{ role: "active" \| "standby", stage_connected: boolean }` |
+
 ##### Lyrics (Broadcast to Session)
 
 | Type | Description | Payload |
@@ -179,6 +185,13 @@ type with malformed fields gets `permission_denied`.
 | `join_queue_room` | Subscribe to queue updates | All | none |
 | `request_queue_update` | Request current queue | All | none |
 | `presence` | Whether this page is on screen and whether it's `/controls`; sent after `authenticate` and on every visibility or route change. A malformed one gets `permission_denied` with `reason: "Malformed presence report"` | All | `{ visible: boolean, on_controls: boolean }` |
+
+##### Stage Role (Host Only)
+
+| Type | Description | Sender | Payload |
+|------|-------------|--------|---------|
+| `claim_stage` | This tab opened `/stage`; answered with `stage_role`. Sent again on every reconnect with the role it last had. `take` moves the stage here from another tab | Host | `{ stage_id: string, last_role?: "active" \| "standby", take?: boolean }` |
+| `release_stage` | This tab gives the stage up | Host | none |
 
 ##### Performance Controls
 
@@ -205,6 +218,9 @@ type with malformed fields gets `permission_denied`.
 | `song_loaded` | Song loaded | Host | `{ songId, duration, currentTime?, isPlaying? }` |
 | `song_ready` | Song ready to play | Host | `{ songId, duration, currentTime?, isPlaying?, isReady? }` |
 | `song_failed` | The song's audio didn't load. Gives the song's turn back; sends `queue_updated` if the turn moved | Host | `{ songId }` |
+
+`update_player_state`, `song_loaded`, `song_ready` and `song_failed` are ignored from a tab whose
+`stage_role` is `standby`.
 
 ---
 

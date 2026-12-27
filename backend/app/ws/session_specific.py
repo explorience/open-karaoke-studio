@@ -18,6 +18,7 @@ from app.db.database import get_db_session
 from app.db.models import KaraokeSession, SessionPlaybackState, User
 from app.schemas.ws import (
     AuthFailedMessage,
+    ClaimStageMessage,
     ControlUpdatedMessage,
     LyricsOptionsClosedMessage,
     LyricsOptionsOpenedMessage,
@@ -50,6 +51,7 @@ from .presence import (
     find_linked_performer_id,
 )
 from .queue import broadcast_queue_update, load_queue_payload
+from .stage import claim_stage, clear_stage, is_waiting_for_stage, leave_stage
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +71,15 @@ HOST_ONLY_MESSAGES = frozenset(
         "song_loaded",
         "song_ready",
         "song_failed",
+        "claim_stage",
+        "release_stage",
     }
+)
+
+# What only the stage's player reports. Ignored from a stage tab that isn't the
+# stage: a report it sent while the stage moved away would overwrite the new one's.
+STAGE_REPORTS = frozenset(
+    {"update_player_state", "song_loaded", "song_ready", "song_failed"}
 )
 
 # Session-level locks to prevent race conditions during disconnect/cleanup
@@ -326,6 +336,7 @@ def cleanup_session_performance_state(session_id: str):
         logger.debug("🧹 Cleaned up performance state for session %s", session_id)
 
     sessions_without_stage.discard(session_id)
+    clear_stage(session_id)
 
     # Also clean up the lock
     if session_id in session_cleanup_locks:
@@ -567,6 +578,8 @@ async def websocket_unified_session_endpoint(
             f"🔄 Host reconnected to session {session_id} - cancelling pending termination"
         )
 
+    # An error out of the loop counts as a dropped connection.
+    close_code = 1006
     try:
         # Hydrate in-memory state from persisted playback state before greeting client
         persisted = await asyncio.to_thread(load_persisted_playback_state, session_id)
@@ -603,6 +616,11 @@ async def websocket_unified_session_endpoint(
                 await refuse(message.type, "Host-only action")
                 continue
 
+            if message.type in STAGE_REPORTS and is_waiting_for_stage(
+                session_id, websocket
+            ):
+                continue
+
             # === PRESENCE ===
             # Sent by every device on open, on each visibility change and on each
             # route change. Recorded against the device this socket authenticated
@@ -634,6 +652,13 @@ async def websocket_unified_session_endpoint(
 
                 if changed:
                     await broadcast_presence_update(manager, session_id)
+
+            # === WHICH TAB IS THE STAGE ===
+            elif isinstance(message, ClaimStageMessage):
+                await claim_stage(session_id, websocket, message)
+
+            elif message.type == "release_stage":
+                await leave_stage(session_id, websocket)
 
             # === PERFORMANCE CONTROLS ===
             elif message.type == "join_performance":
@@ -720,7 +745,8 @@ async def websocket_unified_session_endpoint(
                 if payload is not None:
                     await websocket.send_text(payload.model_dump_json())
 
-    except WebSocketDisconnect:
+    except WebSocketDisconnect as closed:
+        close_code = closed.code
         logger.info(
             f"Session {session_id} unified client disconnected: {ws_connection_id} (is_session_owner: {is_session_owner})"
         )
@@ -789,6 +815,8 @@ async def websocket_unified_session_endpoint(
             _release_remote_connection(session_id, ws_connection_id)
         elif is_session_owner:
             _release_owner_connection(session_id, ws_connection_id)
+            # Shielded for the same reason as presence below.
+            await asyncio.shield(leave_stage(session_id, websocket, close_code))
 
         # However the socket ended - a clean close or an error out of the loop -
         # it is no longer anyone's open page. A stale "on screen" would hide the

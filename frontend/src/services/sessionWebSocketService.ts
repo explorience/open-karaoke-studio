@@ -14,6 +14,7 @@ import type {
   OpenLyricsOptionsMessage,
   SessionClientMessage,
   SessionServerMessage,
+  StageRoleMessage,
   UpdatePerformanceControlMessage,
 } from "@/types/api.gen";
 import type { MessageOfType } from "@/types/socketMessages";
@@ -59,6 +60,10 @@ class SessionWebSocketService {
   // The last presence this page reported. Kept across reconnects and resent on
   // every open, the same way authentication is.
   private presence: PagePresence | null = null;
+  // This tab wants to be the stage. Kept across reconnects like presence, along
+  // with the last answer, so a restarted server gives the stage back to it.
+  private stageTabId: string | null = null;
+  private stageRole: StageRoleMessage["role"] | null = null;
 
   constructor() {
     // Don't initialize connection immediately - wait for session
@@ -116,6 +121,7 @@ class SessionWebSocketService {
       this.send({ type: "join_queue_room" });
 
       if (this.presence) this.sendPresence(this.presence);
+      if (this.stageTabId) this.sendStageClaim();
     };
 
     socket.onclose = (event) => {
@@ -162,6 +168,8 @@ class SessionWebSocketService {
           this.reconnectAttempts = 0;
           useConnectionStore.getState().setSessionSocketDown(false);
         }
+
+        if (data.type === "stage_role") this.stageRole = data.role;
 
         // Never let an authority failure pass silently - this class of bug went
         // unnoticed for months because nothing listened for it.
@@ -437,6 +445,47 @@ class SessionWebSocketService {
       visible: presence.visible,
       on_controls: presence.onControls,
     });
+  }
+
+  // === WHICH TAB IS THE STAGE ===
+
+  /**
+   * This tab opened the stage. The answer arrives as `stage_role`. `tabId` is
+   * passed in (`lib/stageTab`) because the phone app shares this file.
+   */
+  claimStage(tabId: string) {
+    this.stageTabId = tabId;
+    if (this.isConnectionActive()) this.sendStageClaim();
+  }
+
+  /** Move the stage to this tab from whichever one has it. */
+  moveStageHere(tabId: string) {
+    this.stageTabId = tabId;
+    this.sendStageClaim(true);
+  }
+
+  /** This tab is no longer a stage. */
+  releaseStage() {
+    if (this.stageTabId && this.isConnectionActive()) {
+      this.send({ type: "release_stage" });
+    }
+    this.stageTabId = null;
+    this.stageRole = null;
+  }
+
+  private sendStageClaim(take = false) {
+    if (!this.stageTabId) return;
+    this.send({
+      type: "claim_stage",
+      stage_id: this.stageTabId,
+      last_role: this.stageRole,
+      take,
+    });
+  }
+
+  /** Ask for the session's live state. The answer arrives as `performance_state`. */
+  requestPerformanceState() {
+    this.send({ type: "join_performance" });
   }
 
   // === QUEUE MANAGEMENT METHODS ===

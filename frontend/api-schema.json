@@ -1826,6 +1826,47 @@
           "after"
         ]
       },
+      "ClaimStageMessage": {
+        "description": "This tab opened `/stage`. Answered with `stage_role`.",
+        "properties": {
+          "type": {
+            "const": "claim_stage",
+            "type": "string"
+          },
+          "stage_id": {
+            "description": "The tab's own id, the same after a reload.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "last_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "standby"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What this page was last told, so a restarted server gives the stage back."
+          },
+          "take": {
+            "default": false,
+            "description": "Someone asked to move the stage here.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "stage_id"
+        ],
+        "type": "object"
+      },
       "ControlUpdatedMessage": {
         "properties": {
           "type": {
@@ -6318,6 +6359,9 @@
             "$ref": "#/components/schemas/SongFailedMessage"
           },
           {
+            "$ref": "#/components/schemas/ClaimStageMessage"
+          },
+          {
             "$ref": "#/components/schemas/OpenLyricsOptionsMessage"
           },
           {
@@ -6337,7 +6381,8 @@
               "playback_pause",
               "playback_restart",
               "reset_player_state",
-              "close_lyrics_options"
+              "close_lyrics_options",
+              "release_stage"
             ],
             "type": "string"
           }
@@ -6760,6 +6805,9 @@
           },
           {
             "$ref": "#/components/schemas/PresenceAcknowledgedMessage"
+          },
+          {
+            "$ref": "#/components/schemas/StageRoleMessage"
           },
           {
             "$ref": "#/components/schemas/LyricsChangedMessage"
@@ -9153,6 +9201,33 @@
         "required": [
           "updated"
         ]
+      },
+      "StageRoleMessage": {
+        "description": "Whether this tab is the stage. Sent to stage tabs only, on every change.",
+        "properties": {
+          "type": {
+            "const": "stage_role",
+            "default": "stage_role",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "active",
+              "standby"
+            ],
+            "type": "string"
+          },
+          "stage_connected": {
+            "description": "False while the stage's own tab is away and its place is being kept.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "role",
+          "stage_connected"
+        ],
+        "type": "object"
       },
       "SuccessResponse": {
         "properties": {

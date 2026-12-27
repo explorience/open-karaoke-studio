@@ -8,8 +8,11 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { StageShell } from "@/features/stage";
 import CreateSessionScreen from "@/features/stage/screens/CreateSessionScreen";
+import StageStandbyScreen from "@/features/stage/screens/StageStandbyScreen";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSongs } from "@/hooks/api/useSongs";
 import {
@@ -18,6 +21,7 @@ import {
   type HostSessionSetup,
 } from "@/stores/sessionStore";
 import { useAuthStore } from "@/stores/authStore";
+import { useStageRoleStore } from "@/stores/useStageRoleStore";
 import {
   useQueue,
   useRemoveFromKaraokeQueue,
@@ -27,6 +31,7 @@ import { sessionWebSocketService } from "@/services/sessionWebSocketService";
 import { toast } from "sonner";
 import { createLogger } from "@/lib/logger";
 import type { SessionTurn } from "@/types/KaraokeQueue";
+import type { Song } from "@/types/Song";
 
 const logger = createLogger("page:stage");
 
@@ -132,6 +137,32 @@ const Stage: React.FC = () => {
 
     initializeSession();
   }, [displayCode, isAuthenticated, recoverSession, resumeAccountHostSession]);
+
+  // Only one tab plays the songs. Nothing below mounts the player until the
+  // server says it's this one.
+  const stageRole = useStageRoleStore((state) => state.role);
+  useEffect(() => {
+    if (!displayCode) return;
+    useStageRoleStore.getState().claim();
+    return () => useStageRoleStore.getState().leave();
+  }, [displayCode]);
+
+  // "Play" on a library card comes here to be confirmed. Taken out of the
+  // history entry once read, so a reload doesn't ask again.
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [confirmSong, setConfirmSong] = useState<Song | undefined>(
+    () => (location.state as { confirmSong?: Song } | null)?.confirmSong,
+  );
+  // Asked once: the shell has it from its first render, and one that mounts
+  // again later (the stage moved away and back) starts on the player.
+  useEffect(() => {
+    if (stageRole === "active") setConfirmSong(undefined);
+  }, [stageRole]);
+  const hasConfirmState = Boolean(location.state?.confirmSong);
+  useEffect(() => {
+    if (hasConfirmState) navigate("/stage", { replace: true, state: null });
+  }, [hasConfirmState, navigate]);
 
   // WebSocket effect for queue updates using unified session WebSocket
   useEffect(() => {
@@ -274,6 +305,34 @@ const Stage: React.FC = () => {
     );
   }
 
+  if (stageRole === "standby") {
+    return (
+      <StageFrame contentClassName="max-w-2xl">
+        <StageStandbyScreen current={currentQueueItem ?? null} />
+      </StageFrame>
+    );
+  }
+
+  if (stageRole !== "active") {
+    return (
+      <StageFrame>
+        {stageRole === "refused" ? (
+          <>
+            <p className="text-center text-xl text-foreground">
+              The stage couldn't open here. Reload the page. If that doesn't
+              help, sign in as the host.
+            </p>
+            <Button size="lg" onClick={() => window.location.reload()}>
+              Reload
+            </Button>
+          </>
+        ) : (
+          <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-secondary" />
+        )}
+      </StageFrame>
+    );
+  }
+
   const handleRemoveFromQueue = async (id: number) => {
     try {
       await removeFromQueueMutation.mutateAsync(id);
@@ -303,6 +362,7 @@ const Stage: React.FC = () => {
         turn={queueQuery.data?.turn ?? NO_TURN}
         onPlayFromQueue={handlePlayFromQueue}
         onRemoveFromQueue={handleRemoveFromQueue}
+        confirmSong={confirmSong}
       />
     </div>
   );

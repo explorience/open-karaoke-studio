@@ -277,6 +277,41 @@ They really are independent. The host's own phone, signed in and joined by code,
 not the stage. The reverse doesn't happen in practice: the stage reaches its session through
 `/my`, which only returns the caller's own, so the stage is always an owner.
 
+### One tab is the stage
+
+Every browser signed in as the host that opens `/stage` joins the live session, but only one tab
+plays the songs. The server decides which ([ws/stage.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/stage.py)), and
+`Stage.tsx` mounts the player only once it's told `active`
+([useStageRoleStore.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/useStageRoleStore.ts)).
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Active: plays the songs" as Active
+    state "Standby: silent, can't start songs" as Standby
+    state "Away: its place is kept" as Away
+    [*] --> Active: opens /stage, no stage yet
+    [*] --> Standby: opens /stage, there is one
+    Standby --> Active: "Move the stage here"
+    Active --> Standby: moved to another tab
+    Active --> Away: socket closed
+    Away --> Active: same tab is back
+    Away --> [*]: time's up, a standby tab takes over
+```
+
+- **A tab is known by its own id**, not its device id: two tabs of one browser are the same
+  device. The id survives a reload, and a duplicated tab gets a new one
+  ([stageTab.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/lib/stageTab.ts)).
+- **The place is kept** 10 s after a page closes (a reload) and 30 s after a dropped connection,
+  whose song plays on from memory. Then the standby tab opened last takes over. "Move the stage
+  here" doesn't wait, and asks first when someone is mid-song.
+- **A tab that loses the stage** drops its song at once and reports nothing. The new stage starts
+  the song from the beginning.
+- **Leaving `/stage` with a song loaded** keeps the stage, because the
+  [mini player](player-stage.md#the-mini-player) can still play it.
+- **An API restart forgets who the stage is.** Each tab sends the role it last had, so the running
+  stage gets its place back even if a standby tab reconnects first.
+
 ### The Live page
 
 `/admin/live` runs the night from a second device
@@ -461,7 +496,9 @@ Client → server ([`websocket_unified_session_endpoint`](https://github.com/spe
 | `join_performance` | — | Replies `performance_state` with the session's in-memory state. |
 | `update_performance_control {control, value}` | control whitelist | Sets one of the mix/display controls (`PerformanceControls`: the four volumes, `lyrics_size`, `lyrics_offset`) and relays `control_updated` to the others. Any other key, or a value of the wrong kind, gets `permission_denied` and isn't stored. |
 | `update_player_state {isPlaying, currentTime, duration}` | owner | Updates and persists, relays `performance_state`. The first report past 90% of the song logs it to `performance_history`. |
-| `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
+| `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | `song_*` and `update_player_state` are ignored from a standby stage tab. Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
+| `claim_stage {stage_id, last_role, take}` | owner | This tab opened `/stage`, or with `take`, the stage moves to it. Replies `stage_role`. See [One tab is the stage](#one-tab-is-the-stage). |
+| `release_stage` | owner | This tab gives the stage up. A standby tab gets it at once. |
 | `playback_restart` | owner | Relayed to the others. The stage starts the song over. Nothing is stored. |
 | `join_queue_room` | — | Replies `queue_joined`. The socket is already in the room. This is just a handshake the Stage uses as its cue to ask for the queue. |
 | `request_queue_update` | — | Replies `queue_updated`, the same payload `GET /api/karaoke-queue` returns. Every item carries `performerId`. |
@@ -478,6 +515,7 @@ Server → client, beyond the replies above:
 | `presence_updated {performers: [{performerId, connected, visible, onControls}]}` | `broadcast_presence_update`, on a presence change and when a socket closes | `presenceStore`, read by the stage's `OpenYourPhonePrompt` |
 | `lyrics_changed {song_id}` | `broadcast_lyrics_changed` ([ws/lyrics.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/lyrics.py)), from the lyrics options routes after a switch | `useLyricsSessionSync`, which invalidates `["songs", id]` and `["lyrics", id]` |
 | `lyrics_options_opened {mode}` / `lyrics_options_closed` | the relay above | `useLyricsSessionSync`, which opens or closes the stage's lyrics options panel |
+| `stage_role {role, stage_connected}` | `ws/stage.py`, to the tabs that claimed the stage, whenever it changes | `useStageRoleStore` |
 | `permission_denied {action, reason}` | host-only messages from a non-owner, any malformed message | logged as an error by the service |
 
 ### Session isolation
@@ -487,6 +525,8 @@ isn't keyed by `session_id`.
 
 - `session_performance_states`, `session_cleanup_locks` and `session_termination_tasks` are
   module-level dicts in `session_specific.py`, each keyed by `session_id`.
+- `_stages` in `ws/stage.py`, which tab is the stage, is keyed by `session_id` too and cleared
+  when the session ends.
 - Presence lives on the manager as `presence[session_id][device_id][connection_id]`, and is
   cleared when the session ends. Its broadcasts name roster seats (`performerId`), never device
   ids, because a device id is the credential behind `X-Device-ID`. Only seats with a linked
@@ -824,7 +864,9 @@ rings.
 ### Smaller things
 
 - **`update_performance_control` is open to every member.** It can only set the mix/display
-  controls, but any joined phone can change them, not just the singer's.
+  controls, but any joined phone can change them, not just the singer's. The intended rule: while
+  someone is singing, only that singer, the host or an admin can change the performance controls.
+  Nothing enforces it yet, on the server or on the phone's controls page.
 - **`connectedDevices` is dead state.** The store initializes it to `[]`, nothing writes it and
   nothing reads it. Who is in the session comes from the roster and presence instead.
 - **The recap playlist is keyed by the 4-letter code, which gets reused.** Once
@@ -835,10 +877,6 @@ rings.
 - **`/skip` (skip the song playing now) doesn't record `performance_history`**, and touches the
   turn only to give back an unstarted song's, unlike moving on with `/play`. The Live page's Next
   calls it when nothing that can start is waiting.
-- **Any number of browsers can be the stage.** Every browser signed in as the host that opens
-  `/stage` joins the live session through `POST /my` as a `stage` device with an owner socket.
-  Nothing marks one of them as the player, so two stages each play the song, and either can start
-  another.
 - **The recap playlist always fails.** `session_playlist.py` calls
   `YoutubeMusicService.create_playlist`, which doesn't exist, so every generation job ends
   `failed` with an `AttributeError`.
@@ -872,6 +910,7 @@ rings.
 | `test_karaoke_queue.py`, `test_karaoke_queue_scoping.py` | Queue CRUD and that a member can't reach another session's queue |
 | `integration/test_karaoke_queue_websockets.py` | Broadcasts stay in their session, playback state survives a reconnect, performance controls can't write playback state |
 | `integration/test_ws_host_authority.py` | Unprivileged start, owner vs. non-owner tokens, host-only messages, refused control values, the grace period, the Live page's connection |
+| `integration/test_ws_stage_role.py` | One tab is the stage: waiting, moving it, reloads, handing it on, API restarts |
 | `unit/test_ws/test_connection_manager.py` | Rooms and broadcast, including the dead registry, and presence per socket |
 | `integration/test_ws_presence.py` | Presence reports, acknowledgements, broadcasts by seat, malformed reports, disconnects |
 | `unit/test_utils/test_owner_tag.py` | The owner tag |

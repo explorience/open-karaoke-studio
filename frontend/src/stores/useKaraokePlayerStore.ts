@@ -107,6 +107,11 @@ interface KaraokePlayerState {
   ) => Promise<void>;
   /** The stage's song was taken off the queue: fade it out and let go of it. */
   unloadSong: () => Promise<void>;
+  /**
+   * The stage moved to another screen: go quiet at once and let go of the
+   * song. Reports nothing, because the song is the other screen's now.
+   */
+  dropSong: () => void;
   load: () => Promise<void>;
   play: () => void;
   pause: () => void;
@@ -434,6 +439,13 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
       get().cleanup();
       usePlaybackStateStore.getState().clearSong();
       updatePlayerState({ currentTime: 0, isPlaying: false });
+    },
+
+    dropSong: () => {
+      switchingTo = null; // a song still fading in here never loads
+      isLoadingNewSong = false;
+      get().cleanup();
+      usePlaybackStateStore.getState().clearSong();
     },
 
     load: async () => {

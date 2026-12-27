@@ -215,7 +215,8 @@ Opened from the full song card (stage device and admins). Three tabs:
 - **Borrowed phone:** someone browsing on another guest's phone taps "Not Sam? Add it under your
   name" in the song drawer and picks their own name, or types it. The phone stays signed in as
   its guest
-- **Sing it now:** add to the queue and start it straight away (stage device only)
+- **Sing it now:** add to the queue and start it straight away (stage device only). While someone
+  is singing, the confirm screen says whose song it would stop and starts on **Add to queue**
 - **Previews:** hover or tap to hear the original mix
 - **Performer Song Card:** tap-to-open drawer for guests showing lyrics preview, audio preview,
   Add to Queue, and the borrowed-phone button
@@ -838,6 +839,9 @@ How it works: [Sessions, Queue & Realtime](/domains/sessions-realtime).
 - **Ending a Session:**
   - "Exit stage → End the session" (owner only) ends the night for everyone and shows a recap,
     with a YouTube Music playlist of the songs sung that night
+  - One screen is the stage. Opening the stage on a second one leaves the song alone: that screen
+    stays quiet and offers **Move the stage here**. It takes over by itself if the first screen
+    closes or loses its connection for long enough
   - "Exit stage → Keep it running" leaves stage mode without ending anything
   - If the host's connection drops, the session waits 30 seconds for it to come back, which
     covers a page refresh or a Wi-Fi blip

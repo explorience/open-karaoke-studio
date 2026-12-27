@@ -46,9 +46,7 @@ export const useSongActions = (
   /**
    * Queue this song and start it immediately, under an explicit name.
    *
-   * On the stage the name comes from the confirm screen. Everywhere else it
-   * falls back to the session's display name, which is how it has always
-   * worked — and why every stage walk-up used to land in the queue as the host.
+   * The name comes from the confirm screen, or from whose turn it is.
    *
    * Resolves true once the song has started; failures toast and resolve false.
    */
@@ -95,7 +93,7 @@ export const useSongActions = (
     }
   };
 
-  const handlePlay = async (e?: React.MouseEvent) => {
+  const handlePlay = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
 
     if (config.onPlay) {
@@ -103,13 +101,10 @@ export const useSongActions = (
       return;
     }
 
-    // The stage always asks who is singing before it starts anything.
-    if (shell) {
-      shell.openConfirm(song);
-      return;
-    }
-
-    await handlePlayAs();
+    // The stage always asks who is singing before it starts anything, and says
+    // so when that would stop a song. Off the stage, go there to be asked.
+    if (shell) shell.openConfirm(song);
+    else navigate("/stage", { state: { confirmSong: song } });
   };
 
   const handleAddToQueue = (singerName: string) => addToQueue(song, singerName);

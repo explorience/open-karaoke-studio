@@ -173,6 +173,19 @@ class PresenceAcknowledgedMessage(ApiModel):
     """The roster seat this device is; null when it has none."""
 
 
+StageRole = Literal["active", "standby"]
+"""active: this tab is the stage and plays the songs. standby: another one is."""
+
+
+class StageRoleMessage(ApiModel):
+    """Whether this tab is the stage. Sent to stage tabs only, on every change."""
+
+    type: Literal["stage_role"] = "stage_role"
+    role: StageRole
+    stage_connected: bool
+    """False while the stage's own tab is away and its place is being kept."""
+
+
 class LyricsChangedMessage(ApiModel):
     """A song shows other lyrics now."""
 
@@ -206,6 +219,7 @@ class SessionServerMessage(
             RosterUpdatedMessage,
             PresenceUpdatedMessage,
             PresenceAcknowledgedMessage,
+            StageRoleMessage,
             LyricsChangedMessage,
             LyricsOptionsOpenedMessage,
             LyricsOptionsClosedMessage,
@@ -272,6 +286,18 @@ class SongFailedMessage(ApiModel):
     songId: Optional[str] = None
 
 
+class ClaimStageMessage(ApiModel):
+    """This tab opened `/stage`. Answered with `stage_role`."""
+
+    type: Literal["claim_stage"]
+    stage_id: str = Field(min_length=1, max_length=64)
+    """The tab's own id, the same after a reload."""
+    last_role: Optional[StageRole] = None
+    """What this page was last told, so a restarted server gives the stage back."""
+    take: bool = False
+    """Someone asked to move the stage here."""
+
+
 class OpenLyricsOptionsMessage(ApiModel):
     type: Literal["open_lyrics_options"]
     mode: LyricsOptionsMode
@@ -289,6 +315,7 @@ class SessionCommandMessage(ApiModel):
         "playback_restart",
         "reset_player_state",
         "close_lyrics_options",
+        "release_stage",
     ]
 
 
@@ -302,6 +329,7 @@ class SessionClientMessage(
                 UpdatePlayerStateMessage,
                 SongProgressMessage,
                 SongFailedMessage,
+                ClaimStageMessage,
                 OpenLyricsOptionsMessage,
                 SessionCommandMessage,
             ],

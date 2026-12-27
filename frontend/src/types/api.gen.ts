@@ -402,6 +402,23 @@ export interface components {
             before: string | null;
             after: string | null;
         };
+        /** @description This tab opened `/stage`. Answered with `stage_role`. */
+        ClaimStageMessage: {
+            /** @constant */
+            type: "claim_stage";
+            /** @description The tab's own id, the same after a reload. */
+            stage_id: string;
+            /**
+             * @description What this page was last told, so a restarted server gives the stage back.
+             * @default null
+             */
+            last_role?: ("active" | "standby") | null;
+            /**
+             * @description Someone asked to move the stage here.
+             * @default false
+             */
+            take?: boolean;
+        };
         ControlUpdatedMessage: {
             /**
              * @default control_updated
@@ -1544,11 +1561,11 @@ export interface components {
             remote?: boolean;
         };
         /** @description What a client sends on `/ws/session/{session_id}`. */
-        SessionClientMessage: components["schemas"]["SessionAuthenticateMessage"] | components["schemas"]["PresenceMessage"] | components["schemas"]["UpdatePerformanceControlMessage"] | components["schemas"]["UpdatePlayerStateMessage"] | components["schemas"]["SongProgressMessage"] | components["schemas"]["SongFailedMessage"] | components["schemas"]["OpenLyricsOptionsMessage"] | components["schemas"]["SessionCommandMessage"];
+        SessionClientMessage: components["schemas"]["SessionAuthenticateMessage"] | components["schemas"]["PresenceMessage"] | components["schemas"]["UpdatePerformanceControlMessage"] | components["schemas"]["UpdatePlayerStateMessage"] | components["schemas"]["SongProgressMessage"] | components["schemas"]["SongFailedMessage"] | components["schemas"]["ClaimStageMessage"] | components["schemas"]["OpenLyricsOptionsMessage"] | components["schemas"]["SessionCommandMessage"];
         /** @description A message that is only its type. */
         SessionCommandMessage: {
             /** @enum {string} */
-            type: "join_performance" | "join_queue_room" | "request_queue_update" | "playback_play" | "playback_pause" | "playback_restart" | "reset_player_state" | "close_lyrics_options";
+            type: "join_performance" | "join_queue_room" | "request_queue_update" | "playback_play" | "playback_pause" | "playback_restart" | "reset_player_state" | "close_lyrics_options" | "release_stage";
         };
         /** @description The greeting, once the server has let the device in. */
         SessionConnectedMessage: {
@@ -1663,7 +1680,7 @@ export interface components {
             readonly owner_tag: string | null;
         };
         /** @description What the server sends on `/ws/session/{session_id}`. */
-        SessionServerMessage: components["schemas"]["SessionConnectedMessage"] | components["schemas"]["SessionEndedMessage"] | components["schemas"]["AuthFailedMessage"] | components["schemas"]["PermissionDeniedMessage"] | components["schemas"]["PlayerStateMessage"] | components["schemas"]["ControlUpdatedMessage"] | components["schemas"]["PlaybackRestartMessage"] | components["schemas"]["QueueJoinedMessage"] | components["schemas"]["QueueUpdatedMessage"] | components["schemas"]["RosterUpdatedMessage"] | components["schemas"]["PresenceUpdatedMessage"] | components["schemas"]["PresenceAcknowledgedMessage"] | components["schemas"]["LyricsChangedMessage"] | components["schemas"]["LyricsOptionsOpenedMessage"] | components["schemas"]["LyricsOptionsClosedMessage"];
+        SessionServerMessage: components["schemas"]["SessionConnectedMessage"] | components["schemas"]["SessionEndedMessage"] | components["schemas"]["AuthFailedMessage"] | components["schemas"]["PermissionDeniedMessage"] | components["schemas"]["PlayerStateMessage"] | components["schemas"]["ControlUpdatedMessage"] | components["schemas"]["PlaybackRestartMessage"] | components["schemas"]["QueueJoinedMessage"] | components["schemas"]["QueueUpdatedMessage"] | components["schemas"]["RosterUpdatedMessage"] | components["schemas"]["PresenceUpdatedMessage"] | components["schemas"]["PresenceAcknowledgedMessage"] | components["schemas"]["StageRoleMessage"] | components["schemas"]["LyricsChangedMessage"] | components["schemas"]["LyricsOptionsOpenedMessage"] | components["schemas"]["LyricsOptionsClosedMessage"];
         /** @description Response model for session validation */
         SessionValidationResponse: {
             valid: boolean;
@@ -2119,6 +2136,18 @@ export interface components {
         };
         SplitArtistCreditsResponse: {
             updated: number;
+        };
+        /** @description Whether this tab is the stage. Sent to stage tabs only, on every change. */
+        StageRoleMessage: {
+            /**
+             * @default stage_role
+             * @constant
+             */
+            type: "stage_role";
+            /** @enum {string} */
+            role: "active" | "standby";
+            /** @description False while the stage's own tab is away and its place is being kept. */
+            stage_connected: boolean;
         };
         SuccessResponse: {
             success: boolean;
@@ -2611,6 +2640,7 @@ export type BulkDeleteOrphansRequest = components['schemas']['BulkDeleteOrphansR
 export type BulkDeleteResponse = components['schemas']['BulkDeleteResponse'];
 export type ChangedCredits = components['schemas']['ChangedCredits'];
 export type ChangedShow = components['schemas']['ChangedShow'];
+export type ClaimStageMessage = components['schemas']['ClaimStageMessage'];
 export type ControlUpdatedMessage = components['schemas']['ControlUpdatedMessage'];
 export type Coverage = components['schemas']['Coverage'];
 export type DeleteArtistResponse = components['schemas']['DeleteArtistResponse'];
@@ -2784,6 +2814,7 @@ export type SongUpdateRequest = components['schemas']['SongUpdateRequest'];
 export type SongsAdded = components['schemas']['SongsAdded'];
 export type SplitArtistCreditsRequest = components['schemas']['SplitArtistCreditsRequest'];
 export type SplitArtistCreditsResponse = components['schemas']['SplitArtistCreditsResponse'];
+export type StageRoleMessage = components['schemas']['StageRoleMessage'];
 export type SuccessResponse = components['schemas']['SuccessResponse'];
 export type SungSongResponse = components['schemas']['SungSongResponse'];
 export type Thumbnail = components['schemas']['Thumbnail'];
