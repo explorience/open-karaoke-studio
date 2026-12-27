@@ -23,7 +23,7 @@ export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
 export CUDA_VISIBLE_DEVICES="0"
 export OMP_NUM_THREADS="1" # Prevent OpenMP conflicts
 
-# Display database URL
-echo "Using database URL: $DATABASE_URL"
+# Not the URL itself: it can hold the database password
+echo "DATABASE_URL is set"
 
 exec python -m app.jobs.worker --reload
