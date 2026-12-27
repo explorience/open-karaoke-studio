@@ -34,25 +34,13 @@ import { apiSend, useApiMutation } from "@/hooks/api/useApi";
 import { createLogger } from "@/lib/logger";
 import { Artist, artistSongTotal, useArtists } from "@/hooks/api/useArtists";
 import ArtistImageSearch from "./ArtistImageSearch";
+import type {
+  DeleteArtistResponse,
+  MergeArtistResponse,
+  UpdateArtistResponse,
+} from "@/types/api.gen";
 
 const logger = createLogger("component:EditArtistDialog");
-
-interface UpdateArtistResponse {
-  id: number;
-  name: string;
-  display_name: string;
-}
-
-interface DeleteArtistResponse {
-  deleted_songs: number;
-  unlinked_songs: number;
-}
-
-interface MergeArtistResponse {
-  id: number;
-  name: string;
-  moved: number;
-}
 
 /**
  * Pick the artist to merge into. Searches every artist, listed or not, by

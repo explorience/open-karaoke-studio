@@ -1,11 +1,18 @@
 export const SONG_ERROR_FALLBACK =
   "This song couldn't be processed. The original download or audio separation failed.";
 
+const AGE_RESTRICTED = /confirm your age|age-restricted/i;
+
+/** Whether YouTube refused the download because the video is age-restricted. */
+export const isAgeRestrictedError = (
+  errorMessage: string | null | undefined,
+): boolean => AGE_RESTRICTED.test(errorMessage ?? "");
+
 // Each pattern maps a raw failure reason to a plain-language hint. The
 // server-busy and network ones only stick after the automatic retries ran out.
 const ERROR_HINTS: { pattern: RegExp; hint: string }[] = [
   {
-    pattern: /confirm your age|age-restricted/i,
+    pattern: AGE_RESTRICTED,
     hint: "This video is age-restricted on YouTube.",
   },
   {

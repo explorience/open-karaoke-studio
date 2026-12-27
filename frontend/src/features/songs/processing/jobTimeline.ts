@@ -21,8 +21,8 @@ import {
 
 export interface TrackedSong {
   songId: string;
-  title?: string;
-  artist?: string;
+  title?: string | null;
+  artist?: string | null;
   /** The song's in-flight jobs. Empty once it has finished. */
   jobs: SongProcessingStatus[];
   /** The session that added it, sticky across the song's jobs. */
@@ -47,7 +47,7 @@ const isInFlight = (job: SongProcessingStatus) =>
 const stepIndex = (job: SongProcessingStatus) =>
   job.step ? JOB_STEPS.indexOf(job.step) : JOB_STEPS.length;
 
-const parseTime = (iso: string | undefined) => {
+const parseTime = (iso: string | null | undefined) => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isNaN(t) ? null : t;
 };
@@ -121,8 +121,8 @@ export type TrackerPhase = "waiting" | "working" | "finished";
 
 export interface TrackerRow {
   songId: string;
-  title?: string;
-  artist?: string;
+  title?: string | null;
+  artist?: string | null;
   /** Added by this device's session. */
   isMine: boolean;
   phase: TrackerPhase;
@@ -134,7 +134,7 @@ export interface TrackerRow {
   /** Progress of the current job, 0-100. */
   progress: number;
   /** The pipeline's own detail line ("Separating: Model 1/2"). */
-  detail?: string;
+  detail?: string | null;
   /** Songs ahead of this one in the job queue. */
   ahead: number;
 }

@@ -470,9 +470,9 @@ BACKING_VOCALS_FILENAME = "backing_vocals.mp3"
 def load_sung_vocals(vocals_path: Path) -> Tuple[np.ndarray, int]:
     """Load everything sung in a song: the lead vocals plus the backing vocals.
 
-    Lyrics alignment listens to this. The lead stem alone misses every line the
-    backing vocals sing, and the aligner then crams those lines' words into a
-    moment. A song separated without backing vocals gets its lead alone.
+    Lyrics alignment and transcription listen to this. The lead stem alone
+    misses every line the backing vocals sing: the aligner crams those lines'
+    words into a moment, and the transcriber leaves them out. A song separated without backing vocals gets its lead alone.
 
     The two stems are summed sample by sample and scaled down only if the sum
     clips. Same sample rate and mono as `load_vocals`.

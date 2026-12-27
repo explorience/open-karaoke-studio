@@ -556,6 +556,20 @@ SAMPLE_ALBUM_RAW = {
 }
 
 
+def album_with_videos(video_type="MUSIC_VIDEO_TYPE_OMV"):
+    return {
+        **SAMPLE_ALBUM_RAW,
+        "audioPlaylistId": "OLAK-1",
+        "tracks": [
+            {**track, "videoType": video_type} for track in SAMPLE_ALBUM_RAW["tracks"]
+        ],
+    }
+
+
+def studio_track(title, video_id):
+    return {"title": title, "videoId": video_id, "videoType": "MUSIC_VIDEO_TYPE_ATV"}
+
+
 class TestGetAlbumTracks:
     def test_returns_album_metadata(self, service, mock_ytmusic):
         mock_ytmusic.get_album.return_value = SAMPLE_ALBUM_RAW
@@ -578,6 +592,39 @@ class TestGetAlbumTracks:
         mock_ytmusic.get_album.return_value = SAMPLE_ALBUM_RAW
         tracks = service.get_album_tracks("album-id-1")["tracks"]
         assert [t["trackNumber"] for t in tracks] == [1, 2]
+
+    def test_music_videos_become_the_studio_recordings(self, service, mock_ytmusic):
+        mock_ytmusic.get_album.return_value = album_with_videos()
+        mock_ytmusic.get_playlist.return_value = {
+            "tracks": [
+                studio_track("Never Gonna Give You Up", "studio1"),
+                studio_track("Whenever You Need Somebody", "studio2"),
+            ]
+        }
+        tracks = service.get_album_tracks("album-id-1")["tracks"]
+        assert [t["videoId"] for t in tracks] == ["studio1", "studio2"]
+        mock_ytmusic.get_playlist.assert_called_once_with("OLAK-1", limit=None)
+
+    def test_a_track_the_playlist_does_not_match_keeps_its_id(
+        self, service, mock_ytmusic
+    ):
+        mock_ytmusic.get_album.return_value = album_with_videos()
+        mock_ytmusic.get_playlist.return_value = {
+            "tracks": [studio_track("Another Song", "studio1")]
+        }
+        tracks = service.get_album_tracks("album-id-1")["tracks"]
+        assert [t["videoId"] for t in tracks] == ["dQw4w9WgXcQ", "vid2"]
+
+    def test_album_still_opens_when_the_playlist_fails(self, service, mock_ytmusic):
+        mock_ytmusic.get_album.return_value = album_with_videos()
+        mock_ytmusic.get_playlist.side_effect = Exception("down")
+        tracks = service.get_album_tracks("album-id-1")["tracks"]
+        assert [t["videoId"] for t in tracks] == ["dQw4w9WgXcQ", "vid2"]
+
+    def test_album_of_studio_recordings_needs_no_playlist(self, service, mock_ytmusic):
+        mock_ytmusic.get_album.return_value = album_with_videos("MUSIC_VIDEO_TYPE_ATV")
+        service.get_album_tracks("album-id-1")
+        mock_ytmusic.get_playlist.assert_not_called()
 
     def test_caches_result(self, service, mock_ytmusic):
         mock_ytmusic.get_album.return_value = SAMPLE_ALBUM_RAW

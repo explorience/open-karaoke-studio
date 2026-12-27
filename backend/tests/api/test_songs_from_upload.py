@@ -96,9 +96,9 @@ class TestAddSongFromUpload:
         data = client.post("/api/songs/from-upload", data=FORM, files=_file()).json()
 
         _, job = broadcast.call_args.args
-        assert job["id"] == data["jobId"]
-        assert job["song_id"] == data["songId"]
-        assert job["step"] == "separate"
+        assert job.id == data["jobId"]
+        assert job.song_id == data["songId"]
+        assert job.step == "separate"
 
     def test_turns_away_a_file_that_is_not_an_mp3(self, client, as_user, broadcast):
         response = client.post(

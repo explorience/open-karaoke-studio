@@ -73,10 +73,10 @@ job it learns by polling the API process, which reads the `jobs` table. See
 | Route | Auth | What it does |
 |---|---|---|
 | `GET /api/youtube/search` | host **or** session member, 30/min per IP | yt-dlp flat search, returns video candidates with their `library` state |
-| `GET /api/youtube/preview/{video_id}` | none (it's an `<audio>` src), 30/min per IP | 302 redirect to a direct audio stream URL — no download |
+| `GET /api/youtube/preview/{video_id}` | none (it's an `<audio>` src), 30/min per IP | 302 redirect to a direct audio stream URL — no download. `format=m4a` picks audio an iPhone can play |
 | `POST /api/songs/from-youtube` | host **or** session member | What the add-song page calls. Checks the demo quota, restarts the song's failed copy if that's the only one, otherwise creates the song row; queues `process_youtube_job`, broadcasts `job_created`, returns `202` with `songId` and `jobId`. `409` when a working copy exists |
 | `POST /api/youtube/download` | host **or** session member | Queues `process_youtube_job` for a song row that already exists (`POST /api/songs` first), returns `202` with `jobId` |
-| `GET /api/youtube-music/search`, `/suggestions`, `/artist/{id}`, `/artist/{id}/songs`, `/album/{id}/tracks` | host **or** session member, rate limited per IP | `ytmusicapi` browse, in FastAPI's threadpool. Each song carries `library`: ready, processing, or failed (the only copy; adding restarts it), matched by `video_id` or artist + title in two queries per list. `502` when YouTube Music fails |
+| `GET /api/youtube-music/search`, `/suggestions`, `/artist/{id}`, `/artist/{id}/songs`, `/album/{id}/tracks` | host **or** session member, rate limited per IP | `ytmusicapi` browse, in FastAPI's threadpool. Each song carries `library`: ready, processing, or failed (the only copy; adding restarts it), matched by `video_id` or artist + title in two queries per list. An album's tracks take their `videoId` from the album's audio playlist, because the album page gives many of them their music video. `502` when YouTube Music fails |
 | `POST /api/songs/{id}/replace-youtube` | admin | Re-ingest an existing song from a different video (same `download_and_process_async` path) |
 | `POST /api/songs/{id}/retry` | host or session member | Restart a **failed** song from its own `video_id` (409 for any other status) |
 | `POST /api/songs/from-upload` | admin | Add a song from an MP3, for one that isn't on YouTube (the admin "Upload a song" page). Matches the library by artist + title like a YouTube add: `409` for a working copy, a failed copy gets the file. Saves `original.mp3`, queues `process_audio_job`, broadcasts `job_created` at `separate`. `400` for a file that isn't an MP3 |
@@ -176,7 +176,7 @@ Three workers, started by [celery_workers.sh](https://github.com/spencerfrost/op
 | Worker | Concurrency | Queues | Tasks |
 |---|---|---|---|
 | `audio` | 1 | `audio`, then `audio_backfill` | `process_youtube_job`, `process_audio_job` on `audio`; a library run's `upgrade_song_audio_source` on `audio_backfill` |
-| `lyrics` | 1 | `lyrics`, then `lyrics_backfill` | `align_song_lyrics`: a new song's or a person's on `lyrics`, a library run's on `lyrics_backfill` |
+| `lyrics` | 1 | `lyrics`, then `lyrics_backfill` | `align_song_lyrics`: a new song's or a person's on `lyrics`, a library run's on `lyrics_backfill`. `redo_song_lyrics` the same way |
 | `enrichment` | 3 | `enrichment` | artwork, loudness, singing map, vocal range, album-art video, fingerprint, artist credits, `update_song_step`, all `batch_*`, and — by falling through to the default queue — `prefetch_song_lyrics` |
 
 The split follows one rule: what a song needs before it can be sung (separation, then lyrics)
@@ -475,7 +475,7 @@ would hit the same full GPU) and reaches the task.
 **Transient failures retry.** In both `process_youtube_job` and `process_audio_job`, a failure that
 `is_transient_processing_error` ([jobs/exceptions.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/exceptions.py))
 recognises — GPU out of memory (`is_cuda_out_of_memory`, shared with lyrics alignment; the error has to name CUDA, so the machine's own RAM running out doesn't count), or a network-level download error (DNS, timeouts, resets, HTTP
-5xx) — parks the job as `PENDING` with a "trying again in N min" message and calls `self.retry`
+403 or 5xx) — parks the job as `PENDING` with a "trying again in N min" message and calls `self.retry`
 after 1, 5, then 15 minutes. The song stays `processing` throughout. A retry reuses the
 already-downloaded `original.mp3`; first attempts always download. Only once retries run out does
 the song become `error`, with the real cause in `error_message`. The whole call is bracketed by
@@ -569,19 +569,52 @@ actually written is `.mp3`), and `file_management.get_thumbnail_path` carries a 
 `FileService.get_thumbnail_path()`" note pointing at a method that doesn't exist. Prefer
 `FileService` in new code.
 
-Search and download leave yt-dlp's player clients at its defaults, plus optional cookie support
-(`_cookie_opts` writes a temp cookie file and deletes it in a `finally`). Forcing clients such as
+Search and download leave yt-dlp's player clients at its defaults. Forcing clients such as
 `android`/`web` returns no audio-only formats. A download then falls back to format 18, a 360p
 mp4 whose AAC audio stops at 16 kHz, and separation runs on that.
 
 Downloads ask for `bestaudio/best`, which on YouTube is normally format 251 (Opus, ~130 kbps,
 full bandwidth) or 140 (AAC, 128 kbps). YouTube sometimes lists an audio-only stream and then
-refuses it (HTTP 403) while the combined file still downloads, so a failed download tries again
-with `best` before giving up. `FFmpegExtractAudio` then re-encodes it to a 320 kbps
+refuses it (HTTP 403). `_download_audio` then asks for new links and tries again after 2 and 5
+seconds, which usually works. If it's still refused, it tries the combined file (`best`). Many
+videos don't offer one; then the 403 is the error, and the job tries again later like any
+transient failure. Any other download error goes straight to the combined file.
+`FFmpegExtractAudio` then re-encodes it to a 320 kbps
 `original.mp3`, the name every later step reads. The re-encode adds no quality. The format yt-dlp
 picked is in `original.info.json` (`format_id`), and `songs.audio_source_version` is set when it
 was an audio-only stream. Songs downloaded from format 18 keep that audio until the
 [low-quality audio job](#re-downloading-low-quality-audio) downloads them again.
+
+### Age-restricted videos
+
+YouTube only plays age-restricted videos to a signed-in adult. An admin links an account on the
+**YouTube account** admin page by uploading cookies exported from a browser
+([youtube_account.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/youtube_account.py)).
+YouTube can ban accounts that download a lot, so `YouTubeService._past_age_check` uses the account
+only after YouTube asks for an age:
+
+```mermaid
+flowchart TD
+    A["yt-dlp, no account,<br/>no JavaScript"] -- works --> Done[Audio]
+    A -- "any other error" --> Fail[Usual retries and errors]
+    A -- "confirm your age" --> B{"Account linked?"}
+    B -- yes --> C["Once more as the account,<br/>with deno"]
+    B -- no --> D["Once more with deno"]
+    C -- works --> Done
+    D -- "video allows embedding" --> Done
+    C -- "still asks" --> E["Save why on the account:<br/>signed_out or age_unverified"]
+```
+
+- **deno** (from `yt-dlp[default,deno]`) runs YouTube's JavaScript, which every signed-in player
+  needs. Without an account it still opens the age-restricted videos that allow embedding, usually
+  as a combined video file. All other yt-dlp calls leave it off.
+- **The cookies** are the one row of `youtube_account`, as plain text. Only youtube.com cookies are
+  kept, and no endpoint returns them. Each run works on its own temp copy.
+- **The check** (on linking, and **Check now**) opens a known age-restricted video as the account.
+  Only the check sets `working`; a download that the account couldn't get past the age check sets
+  the failure, which puts a badge on the admin sidebar.
+- "Confirm you're not a bot" isn't an age check, so it never uses the account. Previews don't
+  either, since anyone can call them.
 
 ### Re-downloading low-quality audio
 

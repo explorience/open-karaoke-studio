@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+import pytest
+
 from app.jobs.lyrics_tasks import align_song_lyrics
 
 SONG_ID = "song-hand-picked-123"
@@ -62,7 +64,7 @@ def _run(
     attempts,
     rejected_keys: Collection[str] = (),
     extra_patches=(),
-    **task_kwargs
+    **task_kwargs,
 ):
     """Run align_song_lyrics with the database, Celery and WhisperX mocked out."""
     mock_repo = MagicMock()
@@ -198,13 +200,53 @@ def test_a_run_that_finished_before_the_change_starts_again():
         song,
         attempts=[SYNCED_ATTEMPT],
         extra_patches=[
-            ("app.jobs.lyrics_tasks._lyrics_changed_since", {"return_value": True})
+            # Nothing changed before the alignment; something had by the end.
+            (
+                "app.jobs.lyrics_tasks._lyrics_changed_since",
+                {"side_effect": [False, True]},
+            )
         ],
     )
 
     assert result["status"] == "ok"
     assert json.loads(song.word_synced_lyrics)["lyrics_source"] == "db:synced"
     mocks["_queue_fresh_run"].assert_called_once()
+
+
+def test_a_run_whose_lyrics_changed_doesnt_align_the_next_option():
+    result, mocks = _run(
+        _song(),
+        attempts=[SYNCED_ATTEMPT, {**SYNCED_ATTEMPT, "content": "[00:02.00]hi"}],
+        extra_patches=[
+            (
+                "app.jobs.lyrics_tasks._lyrics_changed_since",
+                {"side_effect": [False, True]},
+            )
+        ],
+    )
+
+    assert result["status"] == "superseded"
+    assert mocks["run_alignment_attempt"].call_count == 1
+    mocks["_queue_fresh_run"].assert_called_once()
+
+
+@pytest.mark.parametrize("already_timed", [True, False])
+def test_a_fresh_run_is_skipped_for_a_pick_that_came_with_its_timing(already_timed):
+    from app.jobs.lyrics_tasks import _queue_fresh_run
+
+    with (
+        patch(
+            "app.jobs.lyrics_tasks._picked_lyrics_are_timed", return_value=already_timed
+        ),
+        patch("app.jobs.lyrics_tasks._save_word_timing_version"),
+        patch("app.jobs.lyrics_tasks.queue_vocal_range_if_ready") as vocal_range,
+        patch("app.jobs.lyrics_tasks._queue_run_again") as run_again,
+        patch("app.jobs.lyrics_tasks.log_lyrics_event"),
+    ):
+        _queue_fresh_run(SONG_ID, include_remote=True, source=None, language=None)
+
+    assert run_again.called is not already_timed
+    assert vocal_range.called is already_timed
 
 
 def test_a_run_with_nothing_changed_doesnt_start_again():

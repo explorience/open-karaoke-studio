@@ -83,10 +83,10 @@ class TestAddSong:
         song_id = client.post("/api/songs/from-youtube", json=BODY).json()["songId"]
 
         _, job = broadcast.call_args.args
-        assert job["id"] == "job-123"
-        assert job["song_id"] == song_id
-        assert job["status"] == "pending"
-        assert job["step"] == "download"
+        assert job.id == "job-123"
+        assert job.song_id == song_id
+        assert job.status == "pending"
+        assert job.step == "download"
 
     def test_keeps_every_artist(self, client, youtube_service, broadcast):
         body = {**BODY, "title": "Empire State of Mind"}
@@ -152,7 +152,7 @@ class TestExistingCopies:
         assert _songs() == [
             ("failed-1", "Don't Stop Me Now", "Queen", "processing", "HgzGwKwLmgM")
         ]
-        assert broadcast.call_args.args[1]["song_id"] == "failed-1"
+        assert broadcast.call_args.args[1].song_id == "failed-1"
 
     def test_restarts_a_failed_copy_from_the_chosen_video(
         self, client, youtube_service, broadcast
@@ -224,4 +224,4 @@ class TestDemoQuota:
         assert response.status_code == 202
         kwargs = youtube_service.download_and_process_async.call_args.kwargs
         assert kwargs["session_id"] == "SESS"
-        assert broadcast.call_args.args[1]["owner_tag"] == session_owner_tag("SESS")
+        assert broadcast.call_args.args[1].owner_tag == session_owner_tag("SESS")

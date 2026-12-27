@@ -6,6 +6,8 @@ from typing import List
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.base import ApiModel
+
 
 class BulkDeleteRequest(BaseModel):
     """Schema for bulk delete operations"""
@@ -23,3 +25,11 @@ class BulkDeleteRequest(BaseModel):
                 raise ValueError("Song IDs cannot be empty")
 
         return v
+
+
+class SuccessResponse(ApiModel):
+    success: bool
+
+
+class MessageResponse(ApiModel):
+    message: str

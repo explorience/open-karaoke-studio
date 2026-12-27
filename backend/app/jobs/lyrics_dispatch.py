@@ -117,6 +117,32 @@ def enqueue_song_alignment(
     }
 
 
+def enqueue_lyrics_redo(song) -> bool:
+    """Queue a new AI transcript of a song someone asked for, ahead of library runs.
+
+    False when the song's lyrics are already being worked on. It runs under
+    the song's lyrics job, like an alignment, so the two never overlap.
+    """
+    if alignment_is_in_flight(song.id):
+        return False
+    task_id = uuid()
+    _create_lyrics_alignment_job(
+        song.id,
+        title=song.title,
+        artist=song.artist,
+        task_id=task_id,
+        status_message="Waiting to redo the AI lyrics",
+    )
+    try:
+        celery.send_task(
+            "redo_song_lyrics", args=[song.id], queue=LYRICS_QUEUE, task_id=task_id
+        )
+    except Exception:
+        JobRepository().delete_job(_get_lyrics_job_id(song.id))
+        raise
+    return True
+
+
 def realign_hand_picked_lyrics(song) -> Optional[dict]:
     """Time the lyrics a person just saved, once the song's vocals exist.
 
@@ -145,6 +171,19 @@ def queue_lyrics_shift_check(song_id: str) -> None:
     except Exception:
         logger.warning(
             "Couldn't queue the lyrics shift check for song %s", song_id, exc_info=True
+        )
+
+
+def queue_lyrics_heard_check(song_id: str) -> None:
+    """Queue the check of the song's lyrics against the singing, behind every
+    song waiting for lyrics. Never raises: the lyrics are already stored."""
+    try:
+        celery.send_task(
+            "check_song_lyrics_heard", args=[song_id], queue=LYRICS_BACKFILL_QUEUE
+        )
+    except Exception:
+        logger.warning(
+            "Couldn't queue the lyrics check for song %s", song_id, exc_info=True
         )
 
 

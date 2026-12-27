@@ -218,6 +218,19 @@ class TestYouTubePreview:
             )
         assert response.status_code == 302
         assert response.headers["location"] == stream_url
+        mock_cls.return_value.get_audio_preview_url.assert_called_once_with(
+            "dQw4w9WgXcQ", prefer_m4a=False
+        )
+
+    def test_m4a_format_is_passed_on(self, client):
+        with patch("app.api.youtube.YouTubeService") as mock_cls:
+            preview = mock_cls.return_value.get_audio_preview_url
+            preview.return_value = "https://cdn.example.com/audio.m4a"
+            response = client.get(
+                "/api/youtube/preview/dQw4w9WgXcQ?format=m4a", follow_redirects=False
+            )
+        assert response.status_code == 302
+        preview.assert_called_once_with("dQw4w9WgXcQ", prefer_m4a=True)
 
     def test_validation_error_returns_400(self, client):
         from app.exceptions import ValidationError

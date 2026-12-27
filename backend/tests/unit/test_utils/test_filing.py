@@ -18,9 +18,16 @@ from app.utils.filing import filing_letter, filing_name
         ("Édith Piaf", "E"),
         ("Øystein", "#"),
         ("3 Doors Down", "#"),
-        ("*NSYNC", "#"),
+        ("*NSYNC", "N"),
         ("The", "T"),
         ("", "#"),
+        ('"Weird Al" Yankovic', "W"),
+        ("“Weird Al” Yankovic", "W"),
+        ("'Til Tuesday", "T"),
+        ("...And You Will Know Us by the Trail of Dead", "A"),
+        ("!!!", "#"),
+        ("$uicideboy$", "S"),
+        ("$NOT", "S"),
     ],
 )
 def test_filing_letter(name, letter):
@@ -37,3 +44,8 @@ def test_filing_name_sorts_articles_and_accents_in_place():
         "Blondie",
         "A Ha",
     ]
+
+
+def test_filing_name_reads_dollar_sign_as_s():
+    names = ["A$AP Rocky", "Aaliyah", "Audioslave"]
+    assert sorted(names, key=filing_name) == ["Aaliyah", "A$AP Rocky", "Audioslave"]

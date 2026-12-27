@@ -1,45 +1,27 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { apiSend, useApiMutation, useApiQuery } from "@/hooks/api/useApi";
+import type {
+  ArtistCreditsReport,
+  BatchJobResponse,
+  BatchRunResponse,
+  LibraryNumbers,
+  ReportCredit,
+  ReportSong,
+  WorkerStatusResponse,
+} from "@/types/api.gen";
 
-export type JobKind =
-  | "duration"
-  | "loudness"
-  | "singing_map"
-  | "vocal_range"
-  | "song_albums"
-  | "album_art_videos"
-  | "fingerprint"
-  | "artist_images"
-  | "lyrics_alignment"
-  | "lrc_offset"
-  | "long_lyric_lines"
-  | "audio_source"
-  | "artist_credits";
+export type { ReportCredit, ReportSong, LibraryNumbers, ArtistCreditsReport };
 
-export type RunMode =
-  | "missing"
-  | "repair"
-  | "retime"
-  | "options"
-  | "retry"
-  | "all"
-  | "preview"
-  | "apply";
+export type JobKind = BatchRunResponse["kind"];
+
+export type RunMode = BatchRunResponse["mode"];
 
 /**
  * "interrupted": the worker stopped mid-run; it carries on when the worker starts.
  * "pausing": Pause was pressed; it stops after the song it's on.
  * "paused": stopped by Pause, GPU memory given back; it waits for Resume.
  */
-export type RunStatus =
-  | "queued"
-  | "running"
-  | "interrupted"
-  | "pausing"
-  | "paused"
-  | "done"
-  | "failed"
-  | "cancelled";
+export type RunStatus = BatchRunResponse["status"];
 
 export type RepairReason =
   | "no_word_timing"
@@ -48,124 +30,11 @@ export type RepairReason =
   | "words_mismatch"
   | "reported";
 
-export interface BatchRun {
-  id: number;
-  kind: JobKind;
-  mode: RunMode;
-  status: RunStatus;
-  /** null until the task has looked at what it covers. */
-  total: number | null;
-  done: number;
-  failed: number;
-  /** Ids counted in `failed` because the worker died on them; the run
-   * skipped them when it resumed. */
-  crashed: string[];
-  error: string | null;
-  /** Hand-run scans only: how many problems the scan found. */
-  issues: number | null;
-  /** A run that queued one job per song and waits on them (lyrics
-   * alignment): how many haven't finished. null for any other run. */
-  waiting: number | null;
-  /** A finished run that saved a report (the artist credits rebuild). */
-  hasReport: boolean;
-  createdAt: string;
-  startedAt: string | null;
-  finishedAt: string | null;
-}
+export type BatchRun = BatchRunResponse;
 
-export interface BatchJob {
-  kind: JobKind;
-  modes: RunMode[];
-  /** False for a job that does its work in one go (the credits rebuild). */
-  canPause: boolean;
-  coverage: { have: number; of: number };
-  /** How many songs (or artists) a run in each mode would work through. */
-  modeCounts: Partial<Record<RunMode, number>>;
-  /** Lyrics alignment only. */
-  repairReasons?: Record<RepairReason, number>;
-  lastRun: BatchRun | null;
-  activeRun: BatchRun | null;
-}
+export type BatchJob = BatchJobResponse;
 
-export interface WorkerStatus {
-  brokerReachable: boolean;
-  workers: string[];
-  queues: { queue: string; workers: string[] }[];
-}
-
-/** One song's credits, as the artist credits report lists them. */
-export interface ReportCredit {
-  name: string;
-  role: "primary" | "featured";
-}
-
-export interface ReportSong {
-  songId: string;
-  title: string;
-  artist: string;
-  credits: ReportCredit[];
-}
-
-/** The numbers the artist credits rebuild counts, before and after. */
-export interface LibraryNumbers {
-  songs: number;
-  songsWithRecording: number;
-  artists: number;
-  artistsLinked: number;
-  artistsLinkedToNothing: number;
-  featuredOnly: number;
-  featuredOnlyOnOneSong: number;
-  groupedGuestCredits: number;
-  featInTitle: number;
-  aliases: number;
-  /** Missing from reports saved before shows were part of the run. */
-  songsWithShow?: number;
-}
-
-/** What an artist credits run changed, or would change in a preview. */
-export interface ArtistCreditsReport {
-  mode: "preview" | "apply";
-  before: LibraryNumbers;
-  after: LibraryNumbers;
-  songs: {
-    counts: Partial<
-      Record<
-        "recording" | "parsed" | "kept" | "changed" | "lookup_failed",
-        number
-      >
-    >;
-    changed: {
-      songId: string;
-      title: string;
-      artist: string;
-      confirmed: boolean;
-      source: "recording" | "parsed";
-      before: ReportCredit[];
-      after: ReportCredit[];
-    }[];
-  };
-  merges: {
-    from: string;
-    into: string;
-    reason: "musicbrainz" | "spelling";
-    credits: number;
-  }[];
-  renames: { from: string; to: string }[];
-  deleted: { count: number; names: string[] };
-  unsure: { count: number; songs: ReportSong[] };
-  disagree: { count: number; songs: ReportSong[] };
-  /** Missing from reports saved before shows were part of the run. */
-  shows?: {
-    counts: Partial<Record<"changed" | "hand_set", number>>;
-    changed: {
-      songId: string;
-      title: string;
-      artist: string;
-      before: string | null;
-      after: string | null;
-    }[];
-  };
-}
+export type WorkerStatus = WorkerStatusResponse;
 
 const JOBS_KEY = ["admin-jobs"] as const;
 const RUNS_KEY = ["admin-jobs", "runs"] as const;
@@ -186,6 +55,18 @@ export function useBatchJobs() {
         query.state.data?.jobs.some((job) => job.activeRun)
           ? ACTIVE_POLL_MS
           : IDLE_POLL_MS,
+    },
+  );
+}
+
+/** One job, for a page that follows just it: counting every job is slow. */
+export function useBatchJob(kind: JobKind) {
+  return useApiQuery<BatchJob, readonly ["admin-jobs", "one", JobKind]>(
+    ["admin-jobs", "one", kind] as const,
+    `admin/jobs/${kind}`,
+    {
+      refetchInterval: (query) =>
+        query.state.data?.activeRun ? ACTIVE_POLL_MS : IDLE_POLL_MS,
     },
   );
 }

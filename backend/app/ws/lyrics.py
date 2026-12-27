@@ -6,6 +6,8 @@ showing it reloads them.
 import logging
 from typing import Optional
 
+from app.schemas.ws import LyricsChangedMessage
+
 from .connection_manager import SessionConnectionManager
 
 logger = logging.getLogger(__name__)
@@ -24,7 +26,7 @@ async def broadcast_lyrics_changed(
     try:
         await manager.broadcast_to_room(
             manager.get_session_room_name(session_id),
-            {"type": "lyrics_changed", "song_id": song_id},
+            LyricsChangedMessage(song_id=song_id),
         )
     except Exception:
         logger.warning(

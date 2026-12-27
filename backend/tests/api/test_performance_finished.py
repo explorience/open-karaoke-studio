@@ -5,6 +5,8 @@ or - unfinished - when the next song replaces it.
 
 from datetime import timedelta
 
+import pytest
+
 from app.db.models import (
     DbSong,
     KaraokeQueueItem,
@@ -15,6 +17,8 @@ from app.db.models import (
 from app.services.performance_history_service import record_finished_if_due
 from app.services.roster_service import resolve_or_create_performer
 from app.utils.clock import utc_now
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 HOST_USER_ID = 1
 

@@ -14,6 +14,7 @@ const option = (id: number, fields: Partial<LyricsOption>): LyricsOption => ({
   provider: null,
   kind: "synced",
   status: "timed",
+  dropReason: null,
   confidence: 0.7,
   wordsKey: `key-${id}`,
   matchedVideo: false,

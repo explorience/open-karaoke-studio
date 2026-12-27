@@ -7,6 +7,7 @@ Every song this service returns has the same shape, wherever it came from
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from typing import Any, Dict, List, Optional
 
 from cachetools import TTLCache
@@ -27,6 +28,9 @@ _artist_cache: TTLCache = TTLCache(maxsize=100, ttl=900)
 _album_cache: TTLCache = TTLCache(maxsize=200, ttl=900)
 # Search and suggestion cache with 5-minute TTL
 _search_cache: TTLCache = TTLCache(maxsize=500, ttl=300)
+
+# ytmusicapi's videoType for an album track's audio, as opposed to a music video
+STUDIO_RECORDING = "MUSIC_VIDEO_TYPE_ATV"
 
 # Popular songs shown on the artist screen before "Show all popular songs"
 TOP_SONGS_SHOWN = 5
@@ -413,6 +417,48 @@ class YoutubeMusicService:
             "remixes": remixes,
         }
 
+    def _studio_video_ids(self, raw_album: Dict) -> List[Optional[str]]:
+        """For each album track, the id of its studio recording, or None to
+        keep the one it has.
+
+        An album page gives many tracks the id of their music video, which can
+        be a different edit. The album's audio playlist lists the same tracks
+        in the same order as studio recordings. A track whose title doesn't
+        match at its place in that playlist keeps its id, and so do all of
+        them when the playlist can't be read.
+        """
+        tracks = raw_album.get("tracks") or []
+        keep: List[Optional[str]] = [None] * len(tracks)
+        playlist_id = raw_album.get("audioPlaylistId")
+        if not playlist_id or all(
+            track.get("videoType") == STUDIO_RECORDING for track in tracks
+        ):
+            return keep
+
+        try:
+            playlist = self.ytmusic.get_playlist(playlist_id, limit=None)
+        except Exception as e:
+            logger.warning(
+                "Audio playlist failed for album %r, some tracks may be music videos: %s",
+                raw_album.get("title"),
+                e,
+            )
+            return keep
+
+        studio = playlist.get("tracks") or []
+        return [
+            (
+                match["videoId"]
+                if match
+                and match.get("videoId")
+                and match.get("videoType") == STUDIO_RECORDING
+                and normalize(match.get("title") or "")
+                == normalize(track.get("title") or "")
+                else None
+            )
+            for track, match in zip_longest(tracks, studio[: len(tracks)])
+        ]
+
     def get_album_tracks(self, album_id: str) -> Dict[str, Any]:
         """An album's info and tracks. NotFoundError for an unknown id."""
         if album_id in _album_cache:
@@ -439,8 +485,10 @@ class YoutubeMusicService:
         ]
 
         tracks = []
-        for number, track in enumerate(raw.get("tracks", []), start=1):
+        studio_ids = self._studio_video_ids(raw)
+        for number, track in enumerate(raw.get("tracks") or [], start=1):
             song = _song(track, album=album_ref, thumbnails=album_thumbnails)
+            song["videoId"] = studio_ids[number - 1] or song["videoId"]
             # trackNumber is often missing; the list is in track order anyway.
             song["trackNumber"] = track.get("trackNumber") or number
             tracks.append(song)

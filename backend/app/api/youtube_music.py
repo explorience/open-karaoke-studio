@@ -8,15 +8,16 @@ YouTube Music failing is a 502; an unknown artist or album is a 404.
 """
 
 import logging
-from typing import List, Literal, Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_host_or_session_member
 from app.exceptions import NotFoundError
 from app.limiter import limiter
+from app.schemas.base import ApiModel
+from app.schemas.youtube import LibraryEntry
 from app.services.song_intake_service import attach_library_entries
 from app.services.youtube_music_service import (
     YoutubeMusicService,
@@ -30,32 +31,25 @@ router = APIRouter(prefix="/api/youtube-music", tags=["youtube-music"])
 YOUTUBE_MUSIC_FAILED = "YouTube Music isn't answering right now. Try again in a moment."
 
 
-class Thumbnail(BaseModel):
+class Thumbnail(ApiModel):
     url: str
     width: Optional[int] = None
     height: Optional[int] = None
 
 
-class ArtistCredit(BaseModel):
+class ArtistCredit(ApiModel):
     name: str
     id: Optional[str] = None
 
 
-class LibraryEntry(BaseModel):
-    """A song's copy in the library: ready, still processing, or failed."""
-
-    status: Literal["ready", "processing", "failed"]
-    songId: str
-
-
-class YoutubeMusicSong(BaseModel):
+class YoutubeMusicSong(ApiModel):
     """One song, the same shape in search, popular songs and album tracks."""
 
     videoId: Optional[str] = None
     title: Optional[str] = None
     artists: List[ArtistCredit] = []
-    # The artists as the one credit line the library stores
     artist: Optional[str] = None
+    """The artists as the one credit line the library stores"""
     album: Optional[str] = None
     albumId: Optional[str] = None
     durationSeconds: Optional[int] = None
@@ -65,26 +59,26 @@ class YoutubeMusicSong(BaseModel):
     library: Optional[LibraryEntry] = None
 
 
-class YoutubeMusicArtistResult(BaseModel):
+class YoutubeMusicArtistResult(ApiModel):
     browseId: str
     name: str
     subscribers: Optional[str] = None
     thumbnails: List[Thumbnail] = []
 
 
-class YoutubeMusicSearchResponse(BaseModel):
+class YoutubeMusicSearchResponse(ApiModel):
     """Song results sorted by what a guest is looking for."""
 
     bestMatch: Optional[YoutubeMusicSong] = None
-    # The best match's song by other artists, or live, acoustic, remixed...
     otherVersions: List[YoutubeMusicSong] = []
+    """The best match's song by other artists, or live, acoustic, remixed..."""
     otherSongs: List[YoutubeMusicSong] = []
     artists: List[YoutubeMusicArtistResult] = []
-    # Set when YouTube Music's top result for the query is this artist
     topArtistId: Optional[str] = None
+    """Set when YouTube Music's top result for the query is this artist"""
 
 
-class YoutubeMusicRelease(BaseModel):
+class YoutubeMusicRelease(ApiModel):
     browseId: Optional[str] = None
     title: Optional[str] = None
     year: Optional[str] = None
@@ -92,7 +86,7 @@ class YoutubeMusicRelease(BaseModel):
     thumbnails: List[Thumbnail] = []
 
 
-class YoutubeMusicArtistInfo(BaseModel):
+class YoutubeMusicArtistInfo(ApiModel):
     id: str
     name: Optional[str] = None
     thumbnails: List[Thumbnail] = []
@@ -100,31 +94,31 @@ class YoutubeMusicArtistInfo(BaseModel):
     subscribers: Optional[str] = None
 
 
-class YoutubeMusicArtistResponse(BaseModel):
+class YoutubeMusicArtistResponse(ApiModel):
     artist: YoutubeMusicArtistInfo
     topSongs: List[YoutubeMusicSong] = []
-    # More popular songs than topSongs: GET /artist/{id}/songs has them all
     hasMoreSongs: bool = False
-    # Every album, oldest first
+    """More popular songs than topSongs: GET /artist/{id}/songs has them all"""
     albums: List[YoutubeMusicRelease] = []
-    # Every single, oldest first
+    """Every album, oldest first"""
     singles: List[YoutubeMusicRelease] = []
-    # Remix collections from the albums and singles, oldest first
+    """Every single, oldest first"""
     remixes: List[YoutubeMusicRelease] = []
+    """Remix collections from the albums and singles, oldest first"""
 
 
-class YoutubeMusicAlbumInfo(BaseModel):
+class YoutubeMusicAlbumInfo(ApiModel):
     browseId: str
     title: Optional[str] = None
     artists: List[ArtistCredit] = []
-    # "Album", "Single", "EP"
     type: Optional[str] = None
+    '''"Album", "Single", "EP"'''
     year: Optional[str] = None
     thumbnails: List[Thumbnail] = []
     trackCount: int = 0
 
 
-class YoutubeMusicAlbumResponse(BaseModel):
+class YoutubeMusicAlbumResponse(ApiModel):
     album: YoutubeMusicAlbumInfo
     tracks: List[YoutubeMusicSong] = []
 

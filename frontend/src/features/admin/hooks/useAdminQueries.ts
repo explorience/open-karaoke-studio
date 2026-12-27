@@ -1,6 +1,30 @@
 import { useApiQuery } from "@/hooks/api/useApi";
 import type { Song } from "@/types/Song";
-import type { BatchRun, JobKind } from "./useBatchJobs";
+import type {
+  AdminOverviewResponse,
+  DuplicateSong,
+  DuplicatesResponse,
+  FlaggedSong,
+  GhostRecord,
+  IncompleteSong,
+  LibraryAuditResponse,
+  LibraryAuditSummary,
+  MetadataAuditResponse,
+  MetadataIssue,
+  OrphanedDirectory,
+  ScanRunResponse,
+  YouTubeAccountResponse,
+  YouTubeAccountStatus as YouTubeAccount,
+} from "@/types/api.gen";
+
+export type {
+  GhostRecord,
+  IncompleteSong,
+  MetadataIssue,
+  FlaggedSong,
+  DuplicateSong,
+  YouTubeAccountResponse,
+};
 
 /*
  * Server state the admin sections and the sidebar share. A section and the
@@ -37,42 +61,11 @@ export function useSongsByFingerprintStatus(status: FingerprintStatus) {
 
 // --- Disk check (library audit) ---
 
-export interface OrphanedDir {
-  dir_name: string;
-  files: string[];
-  total_size_bytes: number;
-}
+export type OrphanedDir = OrphanedDirectory;
 
-export interface GhostRecord {
-  id: string;
-  title: string;
-  artist: string;
-  date_added: string | null;
-}
+export type AuditSummary = LibraryAuditSummary;
 
-export interface IncompleteSong {
-  id: string;
-  title: string;
-  artist: string;
-  missing_files: string[];
-  has_original: boolean;
-  video_id: string | null;
-}
-
-export interface AuditSummary {
-  total_directories: number;
-  total_db_songs: number;
-  orphaned_count: number;
-  ghost_count: number;
-  incomplete_count: number;
-}
-
-export interface AuditResult {
-  orphaned_directories: OrphanedDir[];
-  ghost_records: GhostRecord[];
-  incomplete_songs: IncompleteSong[];
-  summary: AuditSummary;
-}
+export type AuditResult = LibraryAuditResponse;
 
 export const LIBRARY_AUDIT_KEY = ["admin-scan", "library-audit"] as const;
 
@@ -92,30 +85,9 @@ export function countAuditIssues(summary: AuditSummary): number {
 
 // --- Metadata scan ---
 
-export type Severity = "error" | "warning" | "info";
+export type Severity = MetadataIssue["severity"];
 
-export interface MetadataIssue {
-  type: string;
-  label: string;
-  severity: Severity;
-}
-
-export interface FlaggedSong {
-  id: string;
-  title: string;
-  artist: string;
-  date_added: string | null;
-  source: string | null;
-  status: string;
-  issues: MetadataIssue[];
-}
-
-export interface MetadataAuditResult {
-  flagged_songs: FlaggedSong[];
-  summary: Record<string, number>;
-  total_songs_scanned: number;
-  total_flagged: number;
-}
+export type MetadataAuditResult = MetadataAuditResponse;
 
 export const METADATA_AUDIT_KEY = ["admin-scan", "metadata-audit"] as const;
 
@@ -129,19 +101,7 @@ export function useMetadataAudit() {
 
 // --- Duplicates scan ---
 
-export interface DuplicateSong {
-  id: string;
-  title: string;
-  artist: string;
-  date_added: string | null;
-  source: string | null;
-}
-
-export interface DuplicatesResult {
-  clusters: DuplicateSong[][];
-  total_clusters: number;
-  total_duplicates: number;
-}
+export type DuplicatesResult = DuplicatesResponse;
 
 export const DUPLICATES_KEY = ["admin-scan", "duplicates"] as const;
 
@@ -165,46 +125,28 @@ export function useFailedSongs() {
   );
 }
 
+// --- YouTube account ---
+
+export type YouTubeAccountStatus = YouTubeAccount["status"];
+
+export const YOUTUBE_ACCOUNT_KEY = ["admin-youtube-account"] as const;
+
+/** The account age-restricted songs are downloaded with. */
+export function useYouTubeAccount() {
+  return useApiQuery<YouTubeAccountResponse, typeof YOUTUBE_ACCOUNT_KEY>(
+    YOUTUBE_ACCOUNT_KEY,
+    "admin/youtube-account",
+  );
+}
+
 // --- Overview ---
 
-export type ScanKind = "disk_check" | "metadata_scan" | "duplicates";
+export type ScanKind = ScanRunResponse["kind"];
 
 /** A finished hand-run scan, recorded the way batch runs are. */
-export type ScanRun = Omit<BatchRun, "kind"> & { kind: ScanKind };
+export type ScanRun = ScanRunResponse;
 
-export interface AdminOverview {
-  /** Songs guests can see: everything but failed ones. */
-  librarySize: number;
-  needsYou: {
-    lyricsReports: number;
-    acoustid: {
-      suggested: number;
-      ambiguous: number;
-      noMatch: number;
-      failed: number;
-    };
-    failedSongs: number;
-    alignmentRepair: number;
-  };
-  jobs: {
-    kind: JobKind;
-    coverage: { have: number; of: number };
-    activeRun: BatchRun | null;
-  }[];
-  songsAdded: {
-    /** 12 weeks, oldest first; the last is the past seven days. */
-    weeks: { start: string; count: number }[];
-    recent: {
-      id: string;
-      title: string;
-      artist: string;
-      status: string;
-      dateAdded: string;
-    }[];
-  };
-  /** Each scan's last finished run; null if it has never run. */
-  scans: Record<ScanKind, ScanRun | null>;
-}
+export type AdminOverview = AdminOverviewResponse;
 
 export const OVERVIEW_KEY = ["admin-overview"] as const;
 

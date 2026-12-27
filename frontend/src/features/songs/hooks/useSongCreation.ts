@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { apiSend } from "@/hooks/api/useApi";
 import { createLogger } from "@/lib/logger";
 import type { ArtistCredit } from "@/types/Youtube";
+import type { SongFromYouTubeResponse } from "@/types/api.gen";
 
 const logger = createLogger("hook:song-creation");
 
@@ -18,12 +19,7 @@ export interface SongInput {
   source: "youtube" | "youtube_music";
 }
 
-interface AddSongResponse {
-  songId: string;
-  jobId: string;
-  /** True when this restarted the song's failed copy instead of adding one. */
-  restarted: boolean;
-}
+type AddSongResponse = SongFromYouTubeResponse;
 
 /** What this page has done with a song: its request is in flight, or it's added. */
 export type SongSubmission =

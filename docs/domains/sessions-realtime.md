@@ -145,7 +145,7 @@ stateDiagram-v2
 
     state Active {
         [*] --> OwnerConnected
-        OwnerConnected --> Grace: the last open owner socket closes
+        OwnerConnected --> Grace: the stage has left and the last<br/>owner socket or Live page closes
         Grace --> OwnerConnected: an owner socket authenticates<br/>within 30 s (task cancelled)
     }
 
@@ -211,8 +211,8 @@ name (`localStorage.karaokeDisplayName`), it auto-joins once. Otherwise it asks 
 
 `joinSession(code, "performer", name)` calls
 [`POST /api/sessions/join-by-code`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/sessions.py) (rate-limited to
-10/min). That mints a `rest_xxx` device, creates or reactivates the roster entry for the name, and
-returns the session, including its `owner_tag` (see [The two WebSockets](#the-two-websockets)).
+10/min). That mints a `rest_xxx` device, creates or reactivates the roster entry for the name,
+sends the room `roster_updated` and `queue_updated` (the circle changed), and returns the session, including its `owner_tag` (see [The two WebSockets](#the-two-websockets)).
 The phone stores `{sessionId, deviceId, displayName}` under `karaoke-performer-session`, and from
 then on sends `X-Session-ID` + `X-Device-ID` on every
 request ([`getAuthHeaders`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/hooks/api/useApi.ts)). That header pair is the
@@ -243,6 +243,10 @@ branch of the session endpoint:
   `session_owner_connections[session_id]`. Closing one while another is still open does nothing.
 - When the last open owner connection closes, start an `asyncio.Task` that sleeps
   `HOST_DISCONNECT_GRACE_SECONDS = 30`, stored in `session_termination_tasks[session_id]`.
+- The admin [Live page](#the-live-page) counts separately (`session_remote_connections`). An open one
+  keeps the session going while the stage is away. Closing one starts the 30 seconds only if the
+  stage has left (`sessions_without_stage`) and nothing else of the host's is open. After an API
+  restart, closing it before the stage is back ends nothing.
 - If any connection authenticates as the owner before the 30 seconds run out, the task is
   cancelled. The client re-sends `authenticate` on every socket open, and its reconnect backoff
   starts at 1 s, so a page refresh, a Wi-Fi blip or a deploy restarting the API is covered. A
@@ -272,6 +276,75 @@ questions, and they are decided in different places on purpose:
 They really are independent. The host's own phone, signed in and joined by code, is an owner but
 not the stage. The reverse doesn't happen in practice: the stage reaches its session through
 `/my`, which only returns the caller's own, so the stage is always an owner.
+
+### One tab is the stage
+
+Every browser signed in as the host that opens `/stage` joins the live session, but only one tab
+plays the songs. The server decides which ([ws/stage.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/stage.py)), and
+`Stage.tsx` mounts the player only once it's told `active`
+([useStageRoleStore.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/useStageRoleStore.ts)).
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Active: plays the songs" as Active
+    state "Standby: silent, can't start songs" as Standby
+    state "Away: its place is kept" as Away
+    [*] --> Active: opens /stage, no stage yet
+    [*] --> Standby: opens /stage, there is one
+    Standby --> Active: "Move the stage here"
+    Active --> Standby: moved to another tab
+    Active --> Away: socket closed
+    Away --> Active: same tab is back
+    Away --> [*]: time's up, a standby tab takes over
+```
+
+- **A tab is known by its own id**, not its device id: two tabs of one browser are the same
+  device. The id survives a reload, and a duplicated tab gets a new one
+  ([stageTab.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/lib/stageTab.ts)).
+- **The place is kept** 10 s after a page closes (a reload) and 30 s after a dropped connection,
+  whose song plays on from memory. Then the standby tab opened last takes over. "Move the stage
+  here" doesn't wait, and asks first when someone is mid-song.
+- **A tab that loses the stage** drops its song at once and reports nothing. The new stage starts
+  the song from the beginning.
+- **Leaving `/stage` with a song loaded** keeps the stage, because the
+  [mini player](player-stage.md#the-mini-player) can still play it.
+- **An API restart forgets who the stage is.** Each tab sends the role it last had, so the running
+  stage gets its place back even if a standby tab reconnects first.
+
+### The Live page
+
+`/admin/live` runs the night from a second device
+([features/admin/live/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/admin/live)). It isn't one of the session's
+devices and never becomes the stage:
+
+```mermaid
+flowchart LR
+    Live["Live page<br/><i>any number, no audio</i>"] -->|"GET /my, then<br/>authenticate {remote, token}"| WS["/ws/session/{id}"]
+    Live -->|"play, skip, reorder, bump, remove,<br/>queue a song for someone"| Q["/api/karaoke-queue"]
+    Live -->|"skip a turn, add at the turn,<br/>remove from rotation, undo"| T["/api/sessions/{id}/turn/*<br/>/performers/{pid}/*"]
+    T -->|queue_updated| WS
+    Live -->|"use a copy, redo"| L["/api/lyrics"]
+    Q -->|queue_updated| WS
+    L -->|lyrics_changed| WS
+    WS <-->|"playback, levels, lyrics timing"| Stage["Stage<br/><i>plays the sound</i>"]
+```
+
+- **It has its own socket** (`connectAsRemote` on a second `SessionWebSocketService`), so it doesn't
+  touch `sessionStore`, the player stores or this browser's own session.
+- **The account lets it in, not a device.** The JWT has to belong to the host of that running
+  session. It gets the owner's rights, no device row, no roster seat and no presence.
+- **Restart** is `playback_restart`: the stage starts the song over and reports its new time.
+- **Skip** plays the first waiting song if it can be sung, and otherwise stops the song.
+- **Play next:** once the song has ended, or nothing is on, Play starts the song whose turn it is
+  (`findTurnItem`, the same check the handoff screen uses) instead of starting the old song over.
+- **The rotation** (rotation mode only) shows who sings next (the server's `turn` from the queue
+  payload, which the TV's handoff screen names between songs) and the circle in order, with the
+  handoff screen's actions: skip the turn, add someone at the turn, remove anyone
+  in the circle with a 10 s undo. They send `expected_performer_id`, so a tap that loses a race
+  with the TV is a 409 that changes nothing.
+- **Queue a song for someone** is the phone's add (`POST /api/karaoke-queue`) under a name picked
+  from the circle or typed. A new name joins the circle at the end, like any walk-up.
 
 ### Three identities
 
@@ -315,7 +388,7 @@ account, and any other session's device, gets one 403 whether the session exists
 | Read the recap playlist | `GET /{id}/playlist` | In the session |
 
 On the session WebSocket, `update_player_state`, `playback_play`, `playback_pause`,
-`reset_player_state`, `song_loaded`, `song_ready` and `song_failed` are owner-only and answer `permission_denied`
+`playback_restart`, `reset_player_state`, `song_loaded`, `song_ready` and `song_failed` are owner-only and answer `permission_denied`
 otherwise. Everything else is open to any connection in the room.
 
 ## The two WebSockets
@@ -411,15 +484,22 @@ owns them.
 
 ### Message catalogue
 
+Every message is a model in [schemas/ws.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/schemas/ws.py), and the
+frontend's types are [generated from them](../contributing.md#api-types).
+
 Client → server ([`websocket_unified_session_endpoint`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/session_specific.py)):
 
 | Message | Gate | Effect |
 |---|---|---|
 | `authenticate {device_id, token?}` | must be first | Admits the connection if `device_id` is an active member of this live session, otherwise `auth_failed {reason: "not_a_member"}` and close 1008. A token sets `is_session_owner`; a bad one gets a non-fatal `auth_failed {reason}`. Answered by `session_connected`. Not handled after the first message. |
+| `authenticate {remote: true, token}` | must be first | The [Live page](#the-live-page): admits the host of this running session with owner rights and no device. Anyone else gets `auth_failed` and close 1008. |
 | `join_performance` | — | Replies `performance_state` with the session's in-memory state. |
-| `update_performance_control {control, value}` | control whitelist | Sets one of the mix/display controls (`PERFORMANCE_CONTROLS`: the three volumes, `lyrics_size`, `lyrics_offset`) and relays `control_updated` to the others. Any other key gets `permission_denied`. |
+| `update_performance_control {control, value}` | control whitelist | Sets one of the mix/display controls (`PerformanceControls`: the four volumes, `lyrics_size`, `lyrics_offset`) and relays `control_updated` to the others. Any other key, or a value of the wrong kind, gets `permission_denied` and isn't stored. |
 | `update_player_state {isPlaying, currentTime, duration}` | owner | Updates and persists, relays `performance_state`. The first report past 90% of the song logs it to `performance_history`. |
-| `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
+| `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | `song_*` and `update_player_state` are ignored from a standby stage tab. Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
+| `claim_stage {stage_id, last_role, take}` | owner | This tab opened `/stage`, or with `take`, the stage moves to it. Replies `stage_role`. See [One tab is the stage](#one-tab-is-the-stage). |
+| `release_stage` | owner | This tab gives the stage up. A standby tab gets it at once. |
+| `playback_restart` | owner | Relayed to the others. The stage starts the song over. Nothing is stored. |
 | `join_queue_room` | — | Replies `queue_joined`. The socket is already in the room. This is just a handshake the Stage uses as its cue to ask for the queue. |
 | `request_queue_update` | — | Replies `queue_updated`, the same payload `GET /api/karaoke-queue` returns. Every item carries `performerId`. |
 | `open_lyrics_options {mode}` / `close_lyrics_options` | — | Relays `lyrics_options_opened {mode}` / `lyrics_options_closed` to the others, so a phone can open the lyrics options panel on the TV. `mode` is `words` or `timing`; another gets `permission_denied`. Nothing is stored. |
@@ -430,12 +510,13 @@ Server → client, beyond the replies above:
 | Message | Sent by | Listened to by |
 |---|---|---|
 | `queue_updated {current, upcoming, items, turn}` | `broadcast_queue_update`, after every queue, turn or roster mutation | `Stage.tsx`, which refetches the queue over REST |
-| `roster_updated {name}` | `broadcast_roster_update`, on a new name, remove, restore | `useRoster`, which invalidates `["roster", code]` |
+| `roster_updated {name}` | `broadcast_roster_update`, on a new name, a phone joining by name, remove, restore | `useRoster`, which invalidates `["roster", code]` |
 | `session_ended {reason}` | `force_close_session_connections` | `sessionStore` (one listener, re-registered by every session-establishing action): `clearSession()` then a hard navigation to `/`. `endSession()` unregisters it first so the host's own recap modal survives. |
 | `presence_updated {performers: [{performerId, connected, visible, onControls}]}` | `broadcast_presence_update`, on a presence change and when a socket closes | `presenceStore`, read by the stage's `OpenYourPhonePrompt` |
 | `lyrics_changed {song_id}` | `broadcast_lyrics_changed` ([ws/lyrics.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/lyrics.py)), from the lyrics options routes after a switch | `useLyricsSessionSync`, which invalidates `["songs", id]` and `["lyrics", id]` |
 | `lyrics_options_opened {mode}` / `lyrics_options_closed` | the relay above | `useLyricsSessionSync`, which opens or closes the stage's lyrics options panel |
-| `permission_denied {action, reason}` | host-only messages from a non-owner, a malformed `presence` | logged as an error by the service |
+| `stage_role {role, stage_connected}` | `ws/stage.py`, to the tabs that claimed the stage, whenever it changes | `useStageRoleStore` |
+| `permission_denied {action, reason}` | host-only messages from a non-owner, any malformed message | logged as an error by the service |
 
 ### Session isolation
 
@@ -444,6 +525,8 @@ isn't keyed by `session_id`.
 
 - `session_performance_states`, `session_cleanup_locks` and `session_termination_tasks` are
   module-level dicts in `session_specific.py`, each keyed by `session_id`.
+- `_stages` in `ws/stage.py`, which tab is the stage, is keyed by `session_id` too and cleared
+  when the session ends.
 - Presence lives on the manager as `presence[session_id][device_id][connection_id]`, and is
   cleared when the session ends. Its broadcasts name roster seats (`performerId`), never device
   ids, because a device id is the credential behind `X-Device-ID`. Only seats with a linked
@@ -503,7 +586,8 @@ sequenceDiagram
 ```
 
 The TV is the only screen that keeps a live queue. Phones fetch it only while the singer dialog
-is open (`useQueue(…, { enabled: isOpen })`), and no phone listens for `queue_updated`.
+is open on a host's device, to start the picker on whoever's turn it is. The borrowed-phone
+dialog on a guest's phone doesn't fetch it. No phone listens for `queue_updated`.
 
 Adding a song is the one queue action phones take. It also starts any processing the song is
 behind on, so a change to alignment or a new measurement reaches the song before its turn (see
@@ -567,8 +651,7 @@ the item is already `upcoming[0]`.
 | Event | Endpoint | Pointer | Notes |
 |---|---|---|---|
 | Holder's song starts (bumped or not) | `/play` → `record_play` | Advances to the next seat | |
-| Someone else's song starts | `/play` → `record_play` | To the seat after the singer | The turn follows whoever sings. Whoever sat between the holder and them waits a lap. |
-| Someone else's song starts, their first of the night | `/play` → `record_play` | Stays on the holder | They're reseated just ahead of the holder, the way Add performer seats people. A walk-up joins at the end of the circle, so following them would skip everyone in between. "First" means no `performance_history` row for them in this session, finished or not. |
+| Someone else's song starts (from the rail, Next on an empty seat, "Sing it now", a walk-up) | `/play` → `record_play` | Stays on the holder | Their turn, taken early: they're reseated just ahead of the holder, the way Add performer seats people, and keep that seat. Everyone waits that one song and no more; the singer gives up the later seat they had this lap. |
 | Someone else's bumped song starts | `/play` → `record_play` | Stays | An extra song. `bumped_item_id` cleared (for any bumped song) |
 | **Skip my turn** | `/turn/skip` | Advances | Their songs don't move, so each is a lap later. Skipping a bump cancels the bump, and the turn goes back to the holder unless the bump was the holder's own. |
 | **Add performer** | `/turn/insert` | Onto the new person | Every seat ≥ the holder's moves up one, inactive rows included, so an undo still lands in place. Rejects a name already in the circle. |
@@ -577,13 +660,14 @@ the item is already `upcoming[0]`.
 | Rejoin any other way (queue a song under their name, phone join, typed) | `roster_service.mark_active` | — | Goes to the **end** of the circle with a fresh seat. |
 | **Bump** | `/{item_id}/bump` | Untouched | Sets `bumped_item_id`. Owner-only, rotation only, refuses the item that's playing. |
 | The loaded song's audio fails to load | WS `song_failed` → `give_back_turn` | Back to where it was before `/play` | See below. |
-| The loaded song leaves before it played (replaced, `/skip`, removed) | `/play`, `/skip`, `DELETE /{item_id}` → `give_back_turn` | Back to where it was before `/play` | Calling it again after `song_failed` changes nothing. |
-| The song plays after all (Try Again worked) | WS `playback_play` once ready → `retake_turn` | Forward again, to where `/play` put it | Only if it was given back. |
+| The loaded song leaves before it played (replaced, `/skip`, removed) | `/play`, `/skip`, `DELETE /{item_id}` → `give_back_turn` | Back to where it was before `/play` | Once per song: after `song_failed` it changes nothing. |
+| The song plays after all (Try Again worked) | WS `playback_play` once ready → `retake_turn` | Advances from the holder again | Only if it was given back and nothing has moved the pointer since. |
 
 ### A song that never plays
 
-`/play` moves the pointer before anything has played, so a song whose stems 404 or won't decode
-would otherwise cost its singer the turn. The playback state keeps three things for the loaded
+`/play` moves the pointer before anything has played (only for the holder's own song: any other
+song leaves it where it is), so a song whose stems 404 or won't decode would otherwise cost its
+singer the turn. The playback state keeps three things for the loaded
 song: `started`, and `turn_before_play_id` / `turn_after_play_id`, the holder before `/play` and
 the pointer after it.
 
@@ -595,13 +679,14 @@ the pointer after it.
   runs when the stage sends `song_failed`, and when an unstarted song is replaced, skipped or
   removed. It puts the pointer back on the earlier holder, so the handoff screen names the same
   singer, with their next song. It only does so if the pointer is still where `/play` left it and
-  that person is still in the circle: a skip, remove or insert since then stands.
-- **`retake_turn`** undoes the give-back when the song plays after all.
-- A song that never played writes no `performance_history` row, so a walk-up whose first song
-  failed still gets first-song seating on their next one. The seat their failed song gave them
-  is kept: it is just ahead of the holder, and the next song puts them there again.
-- A bumped extra song, or a first song of the night, didn't move the pointer, so there's nothing
-  to give back.
+  that person is still in the circle: a skip, remove or insert since then stands. It happens once
+  per song: giving back clears `turn_after_play_id`. Otherwise a skip after `song_failed` (which
+  lands on the very seat `/play` had chosen) would be undone when the failed song is replaced.
+- **`retake_turn`** undoes the give-back when the song plays after all: the holder sang, so the
+  pointer advances from them, as long as it is still on them.
+- An out-of-turn song that fails keeps the seat it gave its singer, just ahead of the holder.
+- A bumped extra song, or anyone else's song out of turn, didn't move the pointer, so there's
+  nothing to give back.
 
 The broadcast after `song_failed` or `retake_turn` goes out only when the pointer moved.
 
@@ -614,7 +699,13 @@ moment settle on one outcome. There's no locking beyond this.
 and `PUT /reorder` (drag order, which rotation refuses) is the way to edit. The handoff screen and
 the projection are rotation-only. 35 tests in
 [test_turn.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/tests/api/test_turn.py) and 14 in `test_roster.py` pin these
-rules down.
+rules down one at a time.
+[test_karaoke_night.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/tests/integration/test_karaoke_night.py)
+tests them together: it drives whole nights through the real routes and the session socket (the
+TV, phones, the handoff screen, Next, the rail, failed songs, bumps, removes) and checks the
+server after every step against a plain-Python copy of the table above. Seeded random nights mix
+every button, and a fairness check confirms nobody with a song waiting watches someone else sing
+twice. `NIGHT_LOG=<dir>` writes each night's play-by-play.
 
 ## Frontend
 
@@ -724,6 +815,24 @@ popup at `/join/<CODE>?guest-window`. Pressing it again brings back the same win
 signing a new guest in. A browser that refuses `sessionStorage` keeps a guest window's identity in
 memory, so it's lost on reload but never falls back to the shared area.
 
+### The phone app
+
+[`mobile/`](https://github.com/spencerfrost/open-karaoke-studio/tree/master/mobile) is the guest's
+side as an Expo app. It has the songbook, Add a song and the performance controls, and nothing for
+the host. To the server it is an ordinary guest: it joins with `POST /join-by-code` as a
+`performer` device and uses the same two sockets, through the web app's own
+`sessionWebSocketService` and `jobsWebSocketService`.
+
+It has its own `sessionStore`, for guests only:
+
+- The server's address comes from the TV's QR code and is stored with the session.
+- On launch it checks the stored session with `GET /{id}/info`. A 401, 403, 404 or 410 forgets
+  it. If the server doesn't answer, the session is kept and the app offers to try again.
+- `auth_failed` with `not_a_member` runs the same check, so a phone that was taken out of the
+  session goes back to the Join screen.
+- After coming back from the background it sends `request_queue_update`, and reconnects if there
+  is no answer within 4 seconds.
+
 ## Session recap playlist
 
 When the host ends the night, `endSession()` fires `POST /api/sessions/{id}/playlist` and
@@ -755,7 +864,9 @@ rings.
 ### Smaller things
 
 - **`update_performance_control` is open to every member.** It can only set the mix/display
-  controls, but any joined phone can change them, not just the singer's.
+  controls, but any joined phone can change them, not just the singer's. The intended rule: while
+  someone is singing, only that singer, the host or an admin can change the performance controls.
+  Nothing enforces it yet, on the server or on the phone's controls page.
 - **`connectedDevices` is dead state.** The store initializes it to `[]`, nothing writes it and
   nothing reads it. Who is in the session comes from the roster and presence instead.
 - **The recap playlist is keyed by the 4-letter code, which gets reused.** Once
@@ -764,7 +875,11 @@ rings.
   isn't handed over, and `POST` replaces it. A failed generation still can't be retried, since
   the failed job is this session's own.
 - **`/skip` (skip the song playing now) doesn't record `performance_history`**, and touches the
-  turn only to give back an unstarted song's, unlike moving on with `/play`. It has no frontend caller today, so this is latent.
+  turn only to give back an unstarted song's, unlike moving on with `/play`. The Live page's Next
+  calls it when nothing that can start is waiting.
+- **The recap playlist always fails.** `session_playlist.py` calls
+  `YoutubeMusicService.create_playlist`, which doesn't exist, so every generation job ends
+  `failed` with an `AttributeError`.
 - **`join-by-id` uses the caller's IP as the device id** and returns no `device_id`. That makes it
   a device that can never authenticate as a member. The client only takes this path when the code
   isn't 4 characters, which since `session_id == display_code` never happens.
@@ -781,7 +896,6 @@ rings.
 | What | Where | Note |
 |---|---|---|
 | The manager's own session registry: `sessions`, `create_session`, `find_session_by_*`, `join_session`/`leave_session`, `get_session_for_device`, its `generate_*` | [connection_manager.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/connection_manager.py) | Nothing calls `create_session`, so `manager.sessions` is always empty and `join_session`/`leave_session` are silent no-ops. Its `generate_display_code` has a different alphabet from the real one in `KaraokeSession`. |
-| `broadcast_queue_item_added` / `_removed` / `_reordered` | [ws/queue.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/queue.py) | Broadcast to a `karaoke_queue` room nobody joins. No callers. |
 | `POST /api/sessions` (plain create) and the store's `createSession` | `sessions.py`, `sessionStore.ts` | No frontend caller. Sessions are created only through `/my`. |
 | `PUT /reorder`, `POST /{id}/bump`, `POST /skip`, `useAddPerformer` | queue API, `useRoster.ts` | Implemented and tested, with no UI calling them yet. Bump is described in the plans as a host gesture. |
 | `WebsocketStatus`, `EndSessionButton`, `useSessionContext` | `features/session`, `hooks/` | Exported, never imported |
@@ -795,13 +909,12 @@ rings.
 | `test_sessions.py` | `/my` create/resume/reject/replace, end vs. leave, deactivate-not-delete, purge |
 | `test_karaoke_queue.py`, `test_karaoke_queue_scoping.py` | Queue CRUD and that a member can't reach another session's queue |
 | `integration/test_karaoke_queue_websockets.py` | Broadcasts stay in their session, playback state survives a reconnect, performance controls can't write playback state |
-| `integration/test_ws_host_authority.py` | Unprivileged start, owner vs. non-owner tokens, host-only messages |
+| `integration/test_ws_host_authority.py` | Unprivileged start, owner vs. non-owner tokens, host-only messages, refused control values, the grace period, the Live page's connection |
+| `integration/test_ws_stage_role.py` | One tab is the stage: waiting, moving it, reloads, handing it on, API restarts |
 | `unit/test_ws/test_connection_manager.py` | Rooms and broadcast, including the dead registry, and presence per socket |
 | `integration/test_ws_presence.py` | Presence reports, acknowledgements, broadcasts by seat, malformed reports, disconnects |
 | `unit/test_utils/test_owner_tag.py` | The owner tag |
 | [guestWindow.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/lib/guestWindow.test.ts), [sessionStore.guestWindow.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/sessionStore.guestWindow.test.ts) | Opening as a guest window, converting at join time |
-
-Not covered: the grace period.
 
 ## Cross-references
 

@@ -10,27 +10,12 @@ from typing import Iterator
 
 logger = logging.getLogger(__name__)
 
-from sqlalchemy import (
-    Boolean,
-    Column,
-    DateTime,
-    Float,
-    ForeignKey,
-    Integer,
-    String,
-    Text,
-    asc,
-    create_engine,
-    desc,
-    func,
-    inspect,
-)
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_config
-from app.services import file_management
 
-from .models import Base, DbSong
+from . import models  # noqa: F401  (registers the tables on Base)
 
 # Get configuration and create database engine
 config = get_config()
@@ -67,6 +52,10 @@ else:
         pool_timeout=30,  # Seconds to wait for a connection
         pool_pre_ping=True,  # Verify connections before use
         pool_recycle=1800,  # Recycle connections every 30 minutes
+        # DateTime columns hold naive UTC. PostgreSQL converts an aware value to
+        # the connection's time zone before dropping it, so that has to be UTC
+        # whatever the server is set to.
+        connect_args={"options": "-c timezone=utc"},
     )
 
 # Create session factory

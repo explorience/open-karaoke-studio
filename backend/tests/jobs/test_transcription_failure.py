@@ -85,7 +85,10 @@ def test_whisperx_failing_to_load_raises_instead_of_reading_as_silence():
     def broken(*_args, **_kwargs):
         raise AttributeError("module has no attribute")
 
-    whisperx = SimpleNamespace(load_audio=lambda _path: [], load_model=broken)
-    with patch.dict("sys.modules", {"whisperx": whisperx}):
+    whisperx = SimpleNamespace(load_model=broken)
+    with (
+        patch.dict("sys.modules", {"whisperx": whisperx}),
+        patch("app.services.lyrics_transcription.load_sung_vocals_16k"),
+    ):
         with pytest.raises(TranscriptionFailedError, match="AttributeError"):
             transcribe_lyrics_from_vocals(Path("/x/vocals.mp3"), device="cpu")

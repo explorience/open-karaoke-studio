@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiGet, apiSend, useApiMutation } from "@/hooks/api/useApi";
+import type {
+  AlignmentQueuedResponse,
+  AlignmentRunResponse,
+} from "@/types/api.gen";
 
 /** How often a run in progress is checked. */
 const POLL_MS = 2000;
@@ -15,16 +19,9 @@ const MAX_EMPTY_CHECKS = 8;
 const FAILED =
   "Couldn't get the lyrics from the singing. Try again, or search for them or paste them in.";
 
-interface StartedRun {
-  taskId: string | null;
-}
-
-interface RunState {
-  state: "queued" | "working" | "done" | "failed" | "unknown";
-  outcome: string | null;
-  /** The run to ask about next: a newer one if it replaced this one. */
-  taskId?: string;
-}
+/** A run's state, without its id when a check couldn't get through. */
+type RunState = Pick<AlignmentRunResponse, "state" | "outcome"> &
+  Partial<Pick<AlignmentRunResponse, "taskId">>;
 
 export interface LyricsRun {
   songId: string;
@@ -109,12 +106,15 @@ export function useTranscribeLyrics(songId: string | undefined) {
     };
   }, [task, queryClient]);
 
-  const mutation = useApiMutation<StartedRun, string>(
+  const mutation = useApiMutation<AlignmentQueuedResponse, string>(
     "lyrics/songs/:id/align",
     "post",
     {
       mutationFn: (id) =>
-        apiSend<StartedRun, null>(`lyrics/songs/${id}/align`, "post"),
+        apiSend<AlignmentQueuedResponse, null>(
+          `lyrics/songs/${id}/align`,
+          "post",
+        ),
       onMutate: (id) => {
         setTask(null);
         setRun({

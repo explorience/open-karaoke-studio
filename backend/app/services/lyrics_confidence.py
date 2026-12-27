@@ -25,12 +25,14 @@ from app.services.lyrics_analysis import parse_lrc_lines
 SOURCE_PRIOR = {
     "person": 0.7,
     "youtube_music": 0.6,
+    "recording": 0.6,
     "lrclib": 0.5,
     "musixmatch": 0.5,
     "stored": 0.45,
     "netease": 0.35,
     "genius": 0.35,
     "megalobiz": 0.3,
+    "web": 0.3,
     "transcript": 0.2,
 }
 DEFAULT_PRIOR = 0.3

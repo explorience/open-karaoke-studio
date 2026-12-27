@@ -12,6 +12,9 @@ another while the song plays.
 - LRCLIB: every result, each with the track length it lists.
 - syncedlyrics: one call per provider (Musixmatch, NetEase, Megalobiz synced;
   Genius plain), since one call stops at the first provider that answers.
+
+When none of them has lyrics, the alignment job looks on the open web
+(services/lyrics_web_search.py).
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ SOURCE_ORDER = (
     "netease",
     "megalobiz",
     "genius",
+    "web",
     "transcript",
 )
 
@@ -50,7 +54,9 @@ SOURCE_LABELS = {
     "netease": "NetEase",
     "megalobiz": "Megalobiz",
     "genius": "Genius",
+    "web": "Found on the web",
     "stored": "Saved lyrics",
+    "recording": "Timed from the recording",
     "transcript": "Written by AI",
     "person": "Added by someone",
 }
@@ -82,6 +88,10 @@ class FoundOption:
     listed_duration: Optional[float] = None
     matched_video: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
+    # For a web page with its missing lines filled in (lyrics_fill.py):
+    # "guesses", the lines that are the AI's own words, and "page_key", the
+    # words key of the page as found.
+    filled: Optional[dict[str, Any]] = None
 
 
 @dataclass
@@ -122,10 +132,45 @@ def is_credit_line(text: str) -> bool:
     return bool(_CREDIT_LINE.match(text))
 
 
-def clean_synced(content: str) -> str:
-    """LRC lines only, credit lines and metadata tags ([ar:], [ti:]) dropped."""
-    lines: list[str] = []
+_REPEATED_LRC_LINE = re.compile(
+    r"((?:\[\d{1,2}:\d{2}(?:\.\d{2,3})?\]\s*){2,})(.*)", re.DOTALL
+)
+_LRC_TIME = re.compile(r"\[(\d{1,2}):(\d{2}(?:\.\d{2,3})?)\]")
+
+
+def expand_repeated_lines(content: str) -> str:
+    """Write out lines that carry several times, as NetEase sends them.
+
+    "[00:10.00][01:20.00]Chorus" is one line sung twice. Each time gets a line
+    of its own, and the lines go in the order they're sung. Lyrics without
+    such lines come back as they are.
+    """
+    timed: list[tuple[float, str]] = []
+    expanded = False
     for raw in content.strip().splitlines():
+        line = raw.strip()
+        repeated = _REPEATED_LRC_LINE.match(line)
+        if repeated:
+            expanded = True
+            times, text = list(_LRC_TIME.finditer(repeated.group(1))), repeated.group(2)
+        else:
+            first = _LRC_TIME.match(line)
+            if not first:
+                continue  # a metadata tag
+            times, text = [first], line[first.end() :]
+        timed.extend(
+            (int(time.group(1)) * 60 + float(time.group(2)), time.group(0) + text)
+            for time in times
+        )
+    if not expanded:
+        return content
+    return "\n".join(line for _, line in sorted(timed, key=lambda entry: entry[0]))
+
+
+def clean_synced(content: str) -> str:
+    """LRC lines only, one time each, credit lines and metadata tags ([ar:], [ti:]) dropped."""
+    lines: list[str] = []
+    for raw in expand_repeated_lines(content).strip().splitlines():
         line = raw.strip()
         match = LRC_LINE_PATTERN.match(line)
         if not match:

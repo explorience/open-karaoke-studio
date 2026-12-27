@@ -3,10 +3,13 @@ Tests for /api/host-settings, including the demo guard and the
 Float session_duration_hours (needed for 15-minute demo sessions).
 """
 
+import pytest
 from tests.api.conftest import _get_mock_user
 
 from app.api.dependencies import get_current_user
 from app.db.models import HostSettings, User
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 
 class TestHostSettingsFloatDuration:

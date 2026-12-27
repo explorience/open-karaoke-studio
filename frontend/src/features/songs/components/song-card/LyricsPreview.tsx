@@ -3,8 +3,8 @@ import { FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface LyricsPreviewProps {
-  plainLyrics?: string;
-  syncedLyrics?: string;
+  plainLyrics?: string | null;
+  syncedLyrics?: string | null;
   className?: string;
 }
 

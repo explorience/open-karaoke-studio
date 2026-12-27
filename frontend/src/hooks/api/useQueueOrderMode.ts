@@ -3,12 +3,9 @@
  * round-robin over the circle of performers) queue ordering. Session-owner only.
  */
 import { useApiMutation } from "./useApi";
+import type { QueueOrderModeResponse } from "@/types/api.gen";
 
-export type QueueOrderMode = "append" | "rotation";
-
-interface QueueOrderModeResponse {
-  queue_order_mode: QueueOrderMode;
-}
+export type QueueOrderMode = QueueOrderModeResponse["queue_order_mode"];
 
 export function useSetQueueOrderMode(sessionId?: string) {
   return useApiMutation<QueueOrderModeResponse, { mode: QueueOrderMode }>(

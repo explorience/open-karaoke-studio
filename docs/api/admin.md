@@ -1,6 +1,6 @@
 # Admin API
 
-Endpoints behind the admin dashboard's **Overview**, **Background jobs**, **Failed songs**, **Compare breaks**, **Compare word timing** and **Check vocal range** pages. All of them are **admin only**.
+Endpoints behind the admin dashboard's **Overview**, **Background jobs**, **Failed songs**, **YouTube account**, **Compare breaks**, **Compare word timing** and **Check vocal range** pages. All of them are **admin only**.
 
 A batch job works through the whole library one song (or artist, or album) at a time on the `enrichment` Celery queue. Every run is recorded in the `batch_runs` table: the API creates the row as `queued` when a run is requested, and the task moves it to `running`, counts `done` / `failed` after each song, and closes it. `crashed` lists the ids among `failed` that the worker died on; the resumed run skipped them. A run whose worker stops partway is `interrupted` and carries on from where it got to when the enrichment worker starts again (see [Ingestion pipeline](../domains/ingestion-pipeline.md#when-a-worker-stops)). A run can also be paused and resumed by hand, to free the GPU ([Pause a Run](#pause-a-run)).
 
@@ -14,13 +14,15 @@ A batch job works through the whole library one song (or artist, or album) at a 
 | `album_art_videos` | Marks songs whose YouTube video is an album track upload (its picture is the album cover), from the saved yt-dlp info, else YouTube | `missing`, `all` |
 | `fingerprint` | AcoustID fingerprint; links the MusicBrainz recording, or suggests a different name for review | `missing`, `retry` |
 | `artist_images` | Discogs artist photos | `missing` |
-| `lyrics_alignment` | Queues one `align_song_lyrics` job per song | `missing`, `repair`, `all`, `retime` (every song with lyrics, keeping its lyrics) |
-| `lrc_offset` | Sweeps each song's LRC for a whole-song offset (±12 s) on the GPU and stores the result without changing the lyrics; `apply` shifts the songs whose shift passed the gate and gained at least 0.07 (see [Lyrics system](../domains/lyrics-system.md#lrc-offset-sweep-job)) | `missing`, `all`, `apply` |
+| `lyrics_alignment` | Queues one `align_song_lyrics` job per song | `missing`, `repair`, `all`, `retime` (every song with lyrics, keeping its lyrics), `retime_old` (the same, only songs whose word timing came from an older version), `options` (songs never searched for lyrics options) |
+| `lrc_offset` | Sweeps each song's LRC for a whole-song offset (±12 s, or further if the singing starts there) on the GPU and stores the result without changing the lyrics; `apply` shifts the songs whose shift passed the gate and gained at least 0.07 (see [Lyrics system](../domains/lyrics-system.md#lrc-offset-sweep-job)) | `missing`, `all`, `apply` |
+| `lyrics_heard` | Transcribes each song on the GPU, checks that its lyrics are on screen when they're sung, and switches to a copy that fits clearly better. Hand-picked lyrics and AI transcripts are left alone (see [Lyrics system](../domains/lyrics-system.md#check-lyrics-against-the-singing-job)) | `missing`, `all` |
+| `redo_ai_lyrics` | Transcribes songs with AI lyrics again on the GPU, waiting while new songs process or a singer waits for lyrics. Hand-picked lyrics are left out (see [Lyrics system](../domains/lyrics-system.md#redo-ai-lyrics)) | `missing` (not from the current model), `all` |
 | `long_lyric_lines` | Cuts stored lyric lines too long to be one line (over 12 words in a transcript, over 20 in any other LRC) from their word timing; no audio or GPU (see [Lyrics system](../domains/lyrics-system.md#long-lyric-lines-job)) | `missing` |
 | `audio_source` | Downloads YouTube songs again whose audio came from a combined 360p video file, and separates them again; songs whose saved yt-dlp info shows an audio-only download are only marked (see [Ingestion pipeline](../domains/ingestion-pipeline.md#re-downloading-low-quality-audio)) | `missing` |
 | `artist_credits` | Re-credits every song from its MusicBrainz recording (older songs without one are re-parsed), merges duplicate artists, fixes names, deletes unused artists; saves a report | `preview`, `apply` |
 
-`missing` runs on the rows that don't have the result yet; `all` re-runs every row. For `loudness`, `singing_map`, `vocal_range` and `audio_source`, `missing` also covers songs whose result came from an older version of the step. For `lrc_offset` it also covers songs whose synced lyrics changed since their sweep; its jobs cover songs with synced lyrics and a vocals file. Fingerprinting has no `all`: AcoustID never renames a song, so re-asking about matched or hand-confirmed songs gains nothing. Its `retry` re-asks about songs AcoustID couldn't settle (ambiguous, no match, or a failed lookup), unless a person confirmed their title and artist; an ambiguous song is linked when one of the tied recordings is named like it. Lyrics alignment's run only *queues* songs (each aligns as its own job), so its progress after that shows in its coverage. Artist credits runs over the whole library in both modes: `preview` makes every change in one transaction and rolls it back, `apply` commits it, and both save the same report. Its coverage counts songs credited from a list (their credits keep the name each was printed as); take a `pg_dump` before `apply`.
+`missing` runs on the rows that don't have the result yet; `all` re-runs every row. For `loudness`, `singing_map`, `vocal_range` and `audio_source`, `missing` also covers songs whose result came from an older version of the step. For `lrc_offset` it also covers songs whose synced lyrics changed since their sweep; its jobs cover songs with synced lyrics and a vocals file. `lyrics_heard` works the same way, without hand-picked lyrics and AI transcripts. Fingerprinting has no `all`: AcoustID never renames a song, so re-asking about matched or hand-confirmed songs gains nothing. Its `retry` re-asks about songs AcoustID couldn't settle (ambiguous, no match, or a failed lookup), unless a person confirmed their title and artist; an ambiguous song is linked when one of the tied recordings is named like it. Lyrics alignment's run only *queues* songs (each aligns as its own job), so its progress after that shows in its coverage. Artist credits runs over the whole library in both modes: `preview` makes every change in one transaction and rolls it back, `apply` commits it, and both save the same report. Its coverage counts songs credited from a list (their credits keep the name each was printed as); take a `pg_dump` before `apply`.
 
 The three hand-run scans (`GET /api/songs/library-audit`, `/metadata-audit`, `/duplicates`) run inside their request, and each writes one finished row to `batch_runs` (kind `disk_check`, `metadata_scan` or `duplicates`) with `total` (what it looked at) and `issues` (what it found), so the overview can show the last result without scanning again. Scan rows stay out of the jobs list and its recent runs.
 
@@ -99,6 +101,14 @@ Before answering, any `running` row that hasn't reported progress for 15 minutes
 
 Run `status` is `queued`, `running`, `interrupted`, `pausing`, `paused`, `done`, `failed` or `cancelled`; the first five are active, and a job with an active run can't start another. `total` is `null` until the task has selected its rows. `hasReport` is `true` on a finished run of a job that saves a report. A lyrics alignment run queues one alignment job per song and then waits on them: it stays `running`, `total` is the songs it queued, `done` how many have finished, and `waiting` how many haven't (`null` on every other run). It closes as `done` when the last one finishes. Reading the jobs list, recent runs or the overview brings these counts up to date.
 
+### Get One Job
+
+```http
+GET /api/admin/jobs/{kind}
+```
+
+One entry of the jobs list, without working out the others. `404` for an unknown kind.
+
 ### Recent Runs
 
 ```http
@@ -173,6 +183,27 @@ GET /api/admin/songs/failed
 Songs with `status: "error"`: their download or processing failed, and the songbook hides them. Each is a full song object, most recent failure first. `errorMessage` says why; `failedAt` is when, in UTC without a zone marker, or `null` for songs that failed before failures were timed.
 
 To restart one from its own video, use `POST /api/songs/{id}/retry`; to give it a different source, `POST /api/songs/{id}/replace-youtube`.
+
+### YouTube account
+
+The account that age-restricted videos are downloaded with (see [Ingestion pipeline](../domains/ingestion-pipeline.md#age-restricted-videos)). Every endpoint returns the same body, which never includes the cookies:
+
+```json
+{ "account": { "status": "working", "linkedAt": "2026-12-07T16:19:21Z", "checkedAt": "2026-12-07T16:19:22Z" } }
+```
+
+`account` is `null` when none is linked. `status` is `working`, `signed_out` (YouTube ended the sign-in), `age_unverified` (signed in, but YouTube won't show it age-restricted videos) or `unchecked`.
+
+```http
+GET /api/admin/youtube-account
+PUT /api/admin/youtube-account
+POST /api/admin/youtube-account/check
+DELETE /api/admin/youtube-account
+```
+
+- `PUT` takes `{ "cookies": "<cookies.txt as text>" }`, replaces any linked account and checks the new one. `400` if the file has no signed-in YouTube cookies. If YouTube can't be asked, the account stays linked as `unchecked`.
+- `POST /check` asks YouTube again: `404` with no account linked, `502` if YouTube couldn't be asked.
+- `DELETE` deletes the cookies.
 
 ### Compare breaks
 

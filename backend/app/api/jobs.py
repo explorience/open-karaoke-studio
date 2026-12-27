@@ -9,13 +9,15 @@ This module provides REST API endpoints for job management:
 """
 
 import logging
-from typing import List, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from app.api.dependencies import require_admin
 from app.db.models import JobStatus, User
+from app.schemas.base import ApiModel
+from app.schemas.job import JobData, JobDetails, JobListResponse
 from app.services.jobs_service import JobsService
 
 logger = logging.getLogger(__name__)
@@ -27,28 +29,7 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 # ============================================================================
 
 
-class JobResponse(BaseModel):
-    """Job response model"""
-
-    id: str
-    song_id: Optional[str] = None
-    task_id: Optional[str] = None
-    status: str
-    progress: int = 0
-    error_message: Optional[str] = None
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class JobListResponse(BaseModel):
-    """Response model for job list"""
-
-    jobs: List[dict]
-
-
-class JobStatisticsResponse(BaseModel):
+class JobStatisticsResponse(ApiModel):
     """Response model for job statistics"""
 
     total: int
@@ -66,7 +47,7 @@ class JobCreateRequest(BaseModel):
     job_type: str = "audio_processing"
 
 
-class JobActionResponse(BaseModel):
+class JobActionResponse(ApiModel):
     """Response model for job actions"""
 
     success: bool
@@ -129,7 +110,7 @@ def get_jobs(
         else:
             jobs = jobs_service.get_all_jobs()
 
-        return JobListResponse(jobs=[job.to_dict() for job in jobs])
+        return JobListResponse(jobs=[JobData(**job.to_dict()) for job in jobs])
 
     except HTTPException:
         raise
@@ -138,7 +119,7 @@ def get_jobs(
         raise HTTPException(status_code=500, detail=f"Failed to fetch jobs: {str(e)}")
 
 
-@router.get("/{job_id}")
+@router.get("/{job_id}", response_model=JobDetails)
 def get_job(
     job_id: str,
     jobs_service: JobsService = Depends(get_jobs_service),

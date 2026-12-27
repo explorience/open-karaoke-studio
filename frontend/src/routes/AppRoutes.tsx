@@ -12,6 +12,7 @@ import Entry from "../pages/Entry";
 import AdminThreeTrackComparePage from "../pages/AdminThreeTrackComparePage";
 import AdminLayout from "../features/admin/AdminLayout";
 import AdminIndex from "../features/admin/AdminIndex";
+import AdminLivePage from "../features/admin/live/AdminLivePage";
 import AdminJobsPage from "../features/admin/AdminJobsPage";
 import AdminUsersPage from "../features/admin/AdminUsersPage";
 import AdminAcoustIdPage from "../features/admin/AdminAcoustIdPage";
@@ -27,6 +28,7 @@ import AdminLyricsFeedbackPage from "../features/admin/AdminLyricsFeedbackPage";
 import AdminLyricsReportsPage from "../features/admin/AdminLyricsReportsPage";
 import AdminLostLineFixesPage from "../features/admin/AdminLostLineFixesPage";
 import AdminMetadataPage from "../features/admin/AdminMetadataPage";
+import AdminYouTubeAccountPage from "../features/admin/AdminYouTubeAccountPage";
 import { RequireAccess, RequireCapability } from "./guards";
 
 const AppRoutes: React.FC = () => (
@@ -61,6 +63,7 @@ const AppRoutes: React.FC = () => (
       <Route element={<RequireCapability admin />}>
         <Route path="/admin" element={<AdminLayout />}>
           <Route index element={<AdminIndex />} />
+          <Route path="live" element={<AdminLivePage />} />
           <Route path="lyrics-reports" element={<AdminLyricsReportsPage />} />
           <Route path="lyrics-feedback" element={<AdminLyricsFeedbackPage />} />
           <Route path="lost-line-fixes" element={<AdminLostLineFixesPage />} />
@@ -71,6 +74,7 @@ const AppRoutes: React.FC = () => (
           <Route path="disk" element={<AdminDiskCheckPage />} />
           <Route path="jobs" element={<AdminJobsPage />} />
           <Route path="upload" element={<AdminUploadSongPage />} />
+          <Route path="youtube-account" element={<AdminYouTubeAccountPage />} />
           <Route
             path="alignment"
             element={<Navigate to="/admin/jobs" replace />}

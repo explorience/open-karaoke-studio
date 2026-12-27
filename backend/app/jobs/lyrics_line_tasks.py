@@ -209,6 +209,8 @@ def _align_words(
             # the text holds for it, so it isn't swept again.
             if cast(Optional[str], song.lrc_offset_lrc_md5) == lrc_md5(synced):
                 song.lrc_offset_lrc_md5 = lrc_md5(new_synced)  # type: ignore[assignment]
+            if cast(Optional[str], song.lyrics_heard_lrc_md5) == lrc_md5(synced):
+                song.lyrics_heard_lrc_md5 = lrc_md5(new_synced)  # type: ignore[assignment]
             song.synced_lyrics = new_synced  # type: ignore[assignment]
         song.word_synced_lyrics = json.dumps(  # type: ignore[assignment]
             replace_block_words(current, block, block.length, new_block_words)
@@ -322,6 +324,8 @@ def split_stored_long_lines(song_id: str) -> str:
         # for the new one, so it isn't swept again.
         if cast(Optional[str], song.lrc_offset_lrc_md5) == lrc_md5(synced):
             song.lrc_offset_lrc_md5 = lrc_md5(split["synced_lyrics"])  # type: ignore[assignment]
+        if cast(Optional[str], song.lyrics_heard_lrc_md5) == lrc_md5(synced):
+            song.lyrics_heard_lrc_md5 = lrc_md5(split["synced_lyrics"])  # type: ignore[assignment]
         song.synced_lyrics = split["synced_lyrics"]  # type: ignore[assignment]
         if split["plain_lyrics"] is not None:
             song.plain_lyrics = split["plain_lyrics"]  # type: ignore[assignment]

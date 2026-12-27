@@ -59,10 +59,12 @@ interface StageShellProps {
   songId: string;
   current?: KaraokeQueueItemWithSong | null;
   upcoming: KaraokeQueueItemWithSong[];
-  onPlayFromQueue: (id: string) => void;
-  onRemoveFromQueue: (id: string) => void;
+  onPlayFromQueue: (id: number) => void;
+  onRemoveFromQueue: (id: number) => void;
   /** Whose turn it is, computed by the server. The handoff screen renders it. */
   turn: SessionTurn;
+  /** A song picked to play from outside the stage: open on its confirm screen. */
+  confirmSong?: Song;
 }
 
 /** How far into a song, as a fraction, before song select opens fresh. */
@@ -81,9 +83,14 @@ const StageShell: React.FC<StageShellProps> = ({
   onPlayFromQueue,
   onRemoveFromQueue,
   turn,
+  confirmSong,
 }) => {
   const ui = usePlayerUI();
-  const [screen, setScreen] = useState<StageScreen>({ name: "performance" });
+  const [screen, setScreen] = useState<StageScreen>(
+    confirmSong
+      ? { name: "confirm", song: confirmSong }
+      : { name: "performance" },
+  );
   const [isExitPromptOpen, setIsExitPromptOpen] = useState(false);
   const { displayCode } = useSessionStore();
   const rosterQuery = useRoster(displayCode || undefined);

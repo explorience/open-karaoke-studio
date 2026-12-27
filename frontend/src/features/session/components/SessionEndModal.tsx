@@ -71,7 +71,11 @@ const SessionEndModal: React.FC<SessionEndModalProps> = ({
               <Button
                 className="w-full"
                 onClick={() =>
-                  window.open(data.youtube_music_url, "_blank", "noopener")
+                  window.open(
+                    data.youtube_music_url ?? undefined,
+                    "_blank",
+                    "noopener",
+                  )
                 }
               >
                 <ExternalLink className="h-4 w-4 mr-2" />

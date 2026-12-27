@@ -2,29 +2,18 @@ import { apiFetch } from "@/lib/apiFetch";
 import { useState } from "react";
 import { createLogger } from "@/lib/logger";
 import { getAuthHeaders } from "./useApi";
+import type { LyricsSearchResult } from "@/types/api.gen";
 
 const logger = createLogger("hook:lyrics");
 
 export type LyricsProvider = "lrclib" | "syncedlyrics";
 
-export interface LyricsOption {
-  id: string;
-  source: string;
-  trackName?: string;
-  artistName?: string;
-  plainLyrics?: string;
-  syncedLyrics?: string;
-  preview?: string;
-  duration?: number;
-  albumName?: string;
-  name?: string;
-  instrumental?: boolean;
-}
+export type LyricsOption = LyricsSearchResult & { preview?: string };
 
 export interface LyricsSearchRequest {
   title: string;
   artist: string;
-  album?: string;
+  album?: string | null;
   provider?: LyricsProvider;
 }
 

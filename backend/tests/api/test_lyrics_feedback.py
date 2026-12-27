@@ -17,6 +17,8 @@ from app.db.models import (
 )
 from app.utils.clock import utc_now
 
+pytestmark = pytest.mark.usefixtures("mock_user_row")
+
 LYRICS = "[00:01.00]Blackbird singing in the dead of night"
 
 

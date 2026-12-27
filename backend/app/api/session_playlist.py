@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -30,6 +29,7 @@ from app.db.models import (
     User,
 )
 from app.repositories.job_repository import JobRepository
+from app.schemas.base import ApiModel
 from app.services.youtube_music_service import YoutubeMusicService
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def _belongs_to(job: Job, session: KaraokeSession) -> bool:
     return _naive_utc(job.created_at) >= _naive_utc(session.created_at)
 
 
-class SessionPlaylistResponse(BaseModel):
+class SessionPlaylistResponse(ApiModel):
     status: PlaylistStatus
     youtube_music_url: Optional[str] = None
     youtube_music_playlist_id: Optional[str] = None

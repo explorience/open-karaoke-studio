@@ -17,7 +17,7 @@ import logging
 import shutil
 import threading
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional
 
 import soundfile as sf
 import torch
@@ -211,7 +211,6 @@ def separate_with_hybrid(
 
             # Load both files and mix
             import librosa
-            import numpy as np
 
             instr_audio, sr_instr = librosa.load(
                 str(temp_instrumental_path), sr=None, mono=False

@@ -2,27 +2,18 @@
  * Shared types for karaoke player stores
  */
 
-// Control value type for WebSocket communication
-export type ControlValue = number | string | boolean | null;
+import type {
+  PerformanceState,
+  UpdatePerformanceControlMessage,
+} from "@/types/api.gen";
 
-// Performance state from backend (snake_case from WebSocket)
-export interface PerformanceState {
-  vocal_volume: number;
-  backing_vocal_volume: number;
-  instrumental_volume: number;
-  /**
-   * The lead vocal in the singer's headphones, 0-1. Null or missing when the
-   * stage has no headphones output, so phones hide its fader.
-   */
-  headphones_volume?: number | null;
-  lyrics_size: "small" | "medium" | "large";
-  lyrics_offset: number;
-  current_time: number;
-  duration: number;
-  is_playing: boolean;
-  current_song_id?: string | null;
-  is_ready?: boolean;
-}
+export type { PerformanceState };
+
+/** What any device in the session may change. */
+export type PerformanceControlName = UpdatePerformanceControlMessage["control"];
+
+/** What a performance control can be set to, over the session socket. */
+export type ControlValue = UpdatePerformanceControlMessage["value"];
 
 // Mini-player position interface
 export interface MiniPlayerPosition {

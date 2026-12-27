@@ -206,13 +206,16 @@ const ArtistChips: React.FC<{
 const videoAsSong = (video: YoutubeVideoSearchResult): YoutubeMusicSong => ({
   videoId: video.id,
   title: video.title,
-  artists: video.channel ? [{ name: video.channel }] : [],
+  artists: video.channel ? [{ id: null, name: video.channel }] : [],
   artist: video.channel,
   album: null,
   albumId: null,
   durationSeconds: video.duration || null,
   isExplicit: false,
-  thumbnails: video.thumbnail ? [{ url: video.thumbnail }] : [],
+  thumbnails: video.thumbnail
+    ? [{ url: video.thumbnail, width: null, height: null }]
+    : [],
+  trackNumber: null,
   library: video.library,
 });
 

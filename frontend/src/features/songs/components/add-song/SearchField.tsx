@@ -7,8 +7,9 @@
  * keyboard also gets.
  *
  * Enter submits what was typed unless the arrow keys have picked a suggestion:
- * cmdk always highlights a first item, so its highlight only shows (and only
- * counts) once someone has moved it.
+ * cmdk always highlights an item by itself, so its highlight only shows (and
+ * only counts) once an arrow key is pressed, and that first press lands on the
+ * first suggestion.
  */
 
 import React, { useEffect, useRef, useState } from "react";
@@ -58,6 +59,7 @@ export const SearchField: React.FC<SearchFieldProps> = ({
   const [text, setText] = useState(query);
   const [focused, setFocused] = useState(false);
   const [navigated, setNavigated] = useState(false);
+  const [highlighted, setHighlighted] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   // A search started elsewhere (a link, back) shows in the box.
@@ -70,6 +72,7 @@ export const SearchField: React.FC<SearchFieldProps> = ({
     debounced,
     showSuggestions,
   );
+  const listOpen = showSuggestions && suggestions.length > 0;
 
   const submit = (value: string, how: "typed" | "picked" = "typed") => {
     const next = value.trim();
@@ -85,13 +88,21 @@ export const SearchField: React.FC<SearchFieldProps> = ({
     <Command
       shouldFilter={false}
       disablePointerSelection
+      value={highlighted}
+      onValueChange={setHighlighted}
       label="Search for a song"
       data-navigated={navigated}
       className="group/search overflow-visible bg-transparent text-foreground"
       onKeyDown={(e) => {
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") setNavigated(true);
+        const isArrow = e.key === "ArrowDown" || e.key === "ArrowUp";
+        if (isArrow && listOpen && !navigated) {
+          // Stops cmdk from also moving on from its own hidden highlight.
+          e.preventDefault();
+          setHighlighted(suggestions[0]);
+          setNavigated(true);
+        }
         if (e.key === "Escape") setNavigated(false);
-        if (e.key === "Enter" && !(navigated && showSuggestions)) {
+        if (e.key === "Enter" && !(navigated && listOpen)) {
           e.preventDefault();
           submit(text);
         }
@@ -117,7 +128,7 @@ export const SearchField: React.FC<SearchFieldProps> = ({
         )}
         className="h-full text-lg font-bold placeholder:text-foreground-faint placeholder:font-normal"
       />
-      {showSuggestions && suggestions.length > 0 && (
+      {listOpen && (
         <CommandList
           // Keeps focus in the box, so picking doesn't blur it away first.
           onMouseDown={(e) => e.preventDefault()}

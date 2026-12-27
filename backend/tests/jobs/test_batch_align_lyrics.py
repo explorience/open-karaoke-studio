@@ -10,6 +10,7 @@ from app.db.models import BatchRun, DbJob, JobStatus, LyricsReport
 from app.jobs.batch_tasks import batch_align_lyrics
 from app.jobs.lyrics_dispatch import cancel_queued_alignments
 from app.repositories.batch_run_repository import BatchRunRepository
+from app.services.processing_versions import WORD_TIMING_VERSION
 
 
 @contextmanager
@@ -112,6 +113,40 @@ def test_retime_keeps_each_songs_lyrics_and_skips_songs_without_any(add_song):
         for call in mock_enqueue.call_args_list
     )
     assert result["queued"] == 2
+
+
+def test_retime_old_takes_only_songs_on_older_timing(add_song, db):
+    lyrics = {"synced_lyrics": "[00:01.00]Is this", "status": "processed"}
+    _add(add_song, "old", "Bohemian Rhapsody", 1, **lyrics)
+    _add(
+        add_song,
+        "current",
+        "Somebody to Love",
+        2,
+        word_timing_version=WORD_TIMING_VERSION,
+        **lyrics,
+    )
+    # Re-timing words someone rejected could put a transcript in their place.
+    _add(add_song, "rejected", "Bicycle Race", 3, **lyrics)
+    db.add(
+        LyricsReport(song_id="rejected", kind="words", words_key="k", report_count=1)
+    )
+    _add(add_song, "failed", "Radio Ga Ga", 4, **{**lyrics, "status": "error"})
+    _add(add_song, "no-lyrics", "Flash", 5, status="processed")
+    db.commit()
+
+    with _run_with(
+        vocals={"old", "current", "rejected", "failed", "no-lyrics"},
+        dispatched={"old": True},
+    ) as mock_enqueue:
+        result = batch_align_lyrics.run(mode="retime_old")
+
+    assert [call.args[0].id for call in mock_enqueue.call_args_list] == ["old"]
+    assert mock_enqueue.call_args.kwargs == {
+        "include_remote": False,
+        "background": True,
+    }
+    assert result["queued"] == 1
 
 
 def _job(song_id, status, task_id=None):

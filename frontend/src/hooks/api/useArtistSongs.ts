@@ -1,24 +1,15 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { Song, SongArtist } from "../../types/Song";
+import type { Song } from "../../types/Song";
 import { apiGet } from "./useApi";
-
-interface PaginationInfo {
-  total: number;
-  limit: number;
-  offset: number;
-  hasMore: boolean;
-}
+import type {
+  ArtistSongSummary,
+  ArtistSongsResponse,
+  ShowSongsResponse,
+} from "@/types/api.gen";
 
 /** A song in an artist's list, with the artist's role on it. */
-export type ArtistSong = Song & { role?: SongArtist["role"] };
-
-interface ArtistSongsResponse {
-  /** Their own songs first, then the ones they're featured on. */
-  songs: ArtistSong[];
-  artist: { id: number; name: string; youtubeMusicArtistId: string | null };
-  pagination: PaginationInfo;
-}
+export type ArtistSong = Song & { role?: ArtistSongSummary["role"] };
 
 interface InfiniteArtistSongsResult {
   songs: ArtistSong[];
@@ -80,12 +71,6 @@ export const useInfiniteArtistSongs = (
     error: error as Error | null,
   };
 };
-
-interface ShowSongsResponse {
-  songs: Song[];
-  show: string;
-  pagination: PaginationInfo;
-}
 
 export const useInfiniteShowSongs = (
   showName: string,

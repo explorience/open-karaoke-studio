@@ -13,7 +13,14 @@ from typing import Any, Callable, Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Query, Session
 
-from app.db.models import BatchRun, DbAlbum, DbArtist, DbSong, DbSongArtist
+from app.db.models import (
+    BatchRun,
+    DbAlbum,
+    DbArtist,
+    DbSong,
+    DbSongArtist,
+    LyricsOption,
+)
 from app.services.processing_versions import (
     AUDIO_SOURCE_VERSION,
     LOUDNESS_VERSION,
@@ -107,6 +114,30 @@ def _long_lyric_line_ids(session: Session) -> list[Any]:
         for song_id, synced, transcript in rows
         if long_line_count(synced, transcript=bool(transcript))
     ]
+
+
+def _songs_with_ai_lyrics(session: Session) -> Query:
+    """Songs showing an AI transcript nobody picked by hand."""
+    return _songs(session).filter(
+        DbSong.lyrics_from_transcript.is_(True),
+        DbSong.lyrics_hand_picked_at.is_(None),
+    )
+
+
+def _songs_with_old_ai_lyrics(session: Session) -> Query:
+    """The ones whose transcript isn't from the model used on a GPU today."""
+    from app.services.lyrics_transcription import GPU_WHISPER_MODEL
+
+    return (
+        _songs_with_ai_lyrics(session)
+        .outerjoin(LyricsOption, LyricsOption.id == DbSong.lyrics_option_id)
+        .filter(
+            or_(
+                LyricsOption.provider.is_(None),
+                LyricsOption.provider != GPU_WHISPER_MODEL,
+            )
+        )
+    )
 
 
 def _songs_without_hand_set_album(session: Session) -> Query:
@@ -240,7 +271,7 @@ JOBS: dict[str, BatchJob] = {
         BatchJob(
             kind="lyrics_alignment",
             task_name="batch_align_lyrics",
-            modes=("missing", "repair", "all", "retime", "options"),
+            modes=("missing", "repair", "all", "retime", "retime_old", "options"),
             covered=_songs,
             missing=_songs,
         ),
@@ -261,6 +292,21 @@ JOBS: dict[str, BatchJob] = {
             modes=("missing", "all", "apply"),
             covered=_songs_with_synced_lyrics,
             missing=_songs_with_synced_lyrics,
+        ),
+        # Likewise from lyrics_heard.
+        BatchJob(
+            kind="lyrics_heard",
+            task_name="batch_check_lyrics_heard",
+            modes=("missing", "all"),
+            covered=_songs_with_synced_lyrics,
+            missing=_songs_with_synced_lyrics,
+        ),
+        BatchJob(
+            kind="redo_ai_lyrics",
+            task_name="batch_redo_ai_lyrics",
+            modes=("missing", "all"),
+            covered=_songs_with_ai_lyrics,
+            missing=_songs_with_old_ai_lyrics,
         ),
     ]
 }
@@ -307,9 +353,16 @@ def select_ids(session: Session, kind: str, mode: str) -> list[Any]:
         from app.services import lrc_offset_layer
 
         return list(lrc_offset_layer.select_ids(session, mode))
+    if kind == "lyrics_heard":
+        from app.services import lyrics_heard
+
+        return list(lyrics_heard.select_ids(session, mode))
     if kind == "long_lyric_lines":
         return _long_lyric_line_ids(session)
     query = job.rows(session, mode)
+    # By id (after any order the job asks for): PostgreSQL promises none, and a
+    # run should go through the library the same way each time.
+    query = query.order_by(query.column_descriptions[0]["expr"])
     return [row[0] for row in query.all()]
 
 
@@ -326,6 +379,7 @@ def alignment_summary(session: Session) -> dict:
 
     selected, with_vocals = select_songs_for_alignment(session, "all")
     without_options, _ = select_songs_for_alignment(session, "options")
+    old_timing, _ = select_songs_for_alignment(session, "retime_old")
     aligned = sum(1 for song, _ in selected if song.word_synced_lyrics)
     needs_repair = [(song, reasons) for song, reasons in selected if reasons]
     with_lyrics = sum(
@@ -338,6 +392,7 @@ def alignment_summary(session: Session) -> dict:
             "repair": len(needs_repair),
             "all": with_vocals,
             "retime": with_lyrics,
+            "retime_old": len(old_timing),
             "options": len(without_options),
         },
         "repairReasons": count_reasons(needs_repair),
@@ -352,6 +407,10 @@ def job_summary(session: Session, job: BatchJob) -> dict:
         from app.services import lrc_offset_layer
 
         return lrc_offset_layer.summary(session)
+    if job.kind == "lyrics_heard":
+        from app.services import lyrics_heard
+
+        return lyrics_heard.summary(session)
     if job.kind == "long_lyric_lines":
         covered = job.covered(session).count()
         missing = len(_long_lyric_line_ids(session))
