@@ -39,7 +39,7 @@ interface DetailsTabProps {
 const initialCredits = (song: Song): SongArtist[] =>
   song.artists && song.artists.length > 0
     ? song.artists
-    : [{ id: -1, name: song.artist, role: "primary" }];
+    : [{ id: -1, name: song.artist, role: "primary", creditedAs: null }];
 
 const creditsKey = (credits: SongArtist[]) =>
   JSON.stringify(credits.map((c) => [c.name, c.role]));

@@ -1,20 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { makeSong } from "@/test/factories";
 import { render, screen } from "@/test/utils";
 import type { Song } from "@/types/Song";
 import { SongArtwork } from "./SongArtwork";
 
-const song = (fields: Partial<Song> = {}): Song => ({
-  id: "song-1",
-  title: "Bohemian Rhapsody",
-  artist: "Queen",
-  status: "processed",
-  ...fields,
-});
-
 const renderArtwork = (fields: Partial<Song>) =>
   render(
     <SongArtwork
-      song={song(fields)}
+      song={makeSong(fields)}
       artworkUrl={null}
       onPlay={() => {}}
       enablePreview={false}
@@ -31,7 +24,7 @@ describe("SongArtwork", () => {
   it("says nothing about the lyrics when they came from a lyrics site", () => {
     renderArtwork({
       lyricsFromTranscript: false,
-      syncedLyrics: "[00:01.00] Is this the real life?",
+      lyricsType: "synced",
     });
 
     expect(screen.queryByText("Lyrics by AI")).not.toBeInTheDocument();

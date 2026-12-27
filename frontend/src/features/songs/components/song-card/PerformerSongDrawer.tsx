@@ -19,6 +19,7 @@ import { Song } from "@/types/Song";
 import { humanizeSongError } from "../../utils/errorMessage";
 import { SongAudioPreview } from "./SongAudioPreview";
 import { LyricsPreview } from "./LyricsPreview";
+import { QueueSingerDialog } from "./QueueSingerDialog";
 
 interface PerformerSongDrawerProps {
   song: Song;
@@ -33,7 +34,11 @@ export const PerformerSongDrawer: React.FC<PerformerSongDrawerProps> = ({
 }) => {
   const access = useAccess();
   const songActions = useSongActions(song);
-  const { getArtworkUrl } = useSongs();
+  const { getArtworkUrl, useSong } = useSongs();
+  // The list's song has no lyrics text, so ask for it once the drawer is open.
+  const { data: detail, isLoading: lyricsLoading } = useSong(
+    isOpen && song.status !== "error" ? song.id : "",
+  );
   const artworkUrl = getArtworkUrl(song, "large");
 
   const canQueue = access.inSession && Boolean(access.singerName);
@@ -42,20 +47,26 @@ export const PerformerSongDrawer: React.FC<PerformerSongDrawerProps> = ({
   const songError = humanizeSongError(song.errorMessage);
 
   const [addedToQueue, setAddedToQueue] = useState(false);
+  // Someone browsing on another guest's phone, queueing under their own name.
+  const [isPickingSinger, setIsPickingSinger] = useState(false);
+
+  const queueFor = useCallback(
+    (name: string) => {
+      songActions.handleAddToQueue(name);
+      setAddedToQueue(true);
+
+      // Auto-close after showing success
+      setTimeout(() => {
+        setAddedToQueue(false);
+        onClose();
+      }, 1200);
+    },
+    [songActions, onClose],
+  );
 
   const handleAddToQueue = useCallback(() => {
-    const name = access.singerName;
-    if (!name) return;
-
-    songActions.handleAddToQueue(name);
-    setAddedToQueue(true);
-
-    // Auto-close after showing success
-    setTimeout(() => {
-      setAddedToQueue(false);
-      onClose();
-    }, 1200);
-  }, [access.singerName, songActions, onClose]);
+    if (access.singerName) queueFor(access.singerName);
+  }, [access.singerName, queueFor]);
 
   const handleOpenChange = (open: boolean) => {
     if (!open) {
@@ -126,10 +137,16 @@ export const PerformerSongDrawer: React.FC<PerformerSongDrawerProps> = ({
                     words may be wrong.
                   </p>
                 )}
-                <LyricsPreview
-                  plainLyrics={song.plainLyrics}
-                  syncedLyrics={song.syncedLyrics}
-                />
+                {lyricsLoading ? (
+                  <p className="py-4 text-sm text-muted-foreground">
+                    Loading lyrics…
+                  </p>
+                ) : (
+                  <LyricsPreview
+                    plainLyrics={detail?.plainLyrics}
+                    syncedLyrics={detail?.syncedLyrics}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -159,10 +176,19 @@ export const PerformerSongDrawer: React.FC<PerformerSongDrawerProps> = ({
               Added to Queue!
             </Button>
           ) : canQueue ? (
-            <Button onClick={handleAddToQueue} className="w-full">
-              <ListPlus size={18} className="mr-2" />
-              Add to Queue
-            </Button>
+            <>
+              <Button onClick={handleAddToQueue} className="w-full">
+                <ListPlus size={18} className="mr-2" />
+                Add to Queue
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setIsPickingSinger(true)}
+                className="w-full"
+              >
+                Not {access.singerName}? Add it under your name
+              </Button>
+            </>
           ) : (
             <p className="text-sm text-muted-foreground text-center">
               Start a session on the Stage to queue songs.
@@ -170,6 +196,16 @@ export const PerformerSongDrawer: React.FC<PerformerSongDrawerProps> = ({
           )}
         </DrawerFooter>
       </DrawerContent>
+
+      {access.singerName && (
+        <QueueSingerDialog
+          song={song}
+          isOpen={isPickingSinger}
+          onClose={() => setIsPickingSinger(false)}
+          onQueue={queueFor}
+          borrowedFrom={access.singerName}
+        />
+      )}
     </Drawer>
   );
 };

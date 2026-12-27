@@ -3,12 +3,11 @@ Session management models for Open Karaoke Studio.
 """
 
 import secrets
-import string
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, List, Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, true
-from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.utils.clock import utc_now
 

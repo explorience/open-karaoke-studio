@@ -118,6 +118,9 @@ How it works: [Song & Library Metadata](/domains/song-library).
 - **Automatic Lyrics:**
   - Lyrics are fetched within seconds of adding, then timed word by word once the vocals are
     separated (see [Display Synced Lyrics](#display-synced-lyrics))
+  - When no lyrics source has the song, the web is searched (with a Brave Search key), and an AI
+    transcript is the last resort
+  - Repeated parts a web page leaves out are filled in, as many times as they're sung (English)
 - **Background Processing:**
   - YouTube download via yt-dlp
   - AI vocal separation, always with the three-track engine from this screen
@@ -209,10 +212,14 @@ Opened from the full song card (stage device and admins). Three tabs:
 **Features:**
 - **Add to Queue:** with a singer name. On a phone the name is the guest's own. On a shared host
   device it asks who's singing (on the TV, through the confirm screen)
-- **Sing it now:** add to the queue and start it straight away (stage device only)
+- **Borrowed phone:** someone browsing on another guest's phone taps "Not Sam? Add it under your
+  name" in the song drawer and picks their own name, or types it. The phone stays signed in as
+  its guest
+- **Sing it now:** add to the queue and start it straight away (stage device only). While someone
+  is singing, the confirm screen says whose song it would stop and starts on **Add to queue**
 - **Previews:** hover or tap to hear the original mix
 - **Performer Song Card:** tap-to-open drawer for guests showing lyrics preview, audio preview,
-  and Add to Queue
+  Add to Queue, and the borrowed-phone button
 - **Processing Awareness:** a song still processing can be queued but not played
 
 **Status:** ✅ Working
@@ -282,9 +289,9 @@ Playing, removing, bumping and reordering are for the session owner only.
 **Features:**
 - Everyone on the session's roster has a seat. The server always names whose turn it is, even
   when that person hasn't picked a song
-- The turn follows whoever sings: after an out-of-turn song, the person in the next seat is up.
-  Someone's first song of the night, sung out of turn, seats them just ahead of whoever was up,
-  who stays up. A bumped song for someone else is an extra song and moves nobody
+- A song sung out of turn (started from the queue, or a walk-up's first) seats its singer just
+  ahead of whoever was up, who stays up: everyone waits that one song and nobody is passed over.
+  A bumped song for someone else is an extra song and moves nobody
 - A song that never plays (its audio won't load, or it's skipped before anyone presses play)
   costs nobody their turn: the same singer is up again, with their next song
 - From the [Handoff Screen](#handoff-screen): Skip my turn, Add performer (they sing now and keep
@@ -607,6 +614,8 @@ How it works: [Lyrics System](/domains/lyrics-system).
   lyrics preview, and the stage songbook shows the tag. Cards don't mark synced lyrics: they're
   the norm, so only the exceptions are flagged. It goes away once real
   lyrics replace the transcript or someone saves a full edit or paste; fixing one line keeps it
+- **Lines in italics:** a web page's lyrics can be missing a line someone sings. The AI's best guess
+  is shown there in italics, with a quiet line under the lyrics saying so
 - **Blank Line Handling:**
   - Preserves blank lines for spacing/rhythm
 
@@ -645,11 +654,11 @@ How it works: [Lyrics System](/domains/lyrics-system).
 - **Lyrics options:** every copy of a song's lyrics the app finds (YouTube Music for the song's
   own video, LRCLIB, NetEase, Megalobiz…) is kept and scored, and the best shown. While the song
   plays, Wrong words or Out of sync opens a panel with every copy side by side, each lighting its
-  own line against the playing song; "Use this" (or "Use this and restart") switches, saved for
+  own line against the playing song; "Use this" (or "Use and restart") switches, saved for
   the song, with Undo. Next lyrics switches without the panel.
-- **Reports:** when the panel has nothing better, "Ask for a fix" reports Wrong words or Out of
-  sync. The app tries other lyrics or re-times the same words, and lists the report on the admin
-  Lyrics Reports page
+- **Reports:** when nothing in the panel is right, "None of these: look for other lyrics" or "Time
+  these from the recording" asks the app for a fix. It finds other lyrics or re-times the same
+  words, and lists the report on the admin Lyrics Reports page
 
 **Status:** ✅ Working
 
@@ -830,6 +839,9 @@ How it works: [Sessions, Queue & Realtime](/domains/sessions-realtime).
 - **Ending a Session:**
   - "Exit stage → End the session" (owner only) ends the night for everyone and shows a recap,
     with a YouTube Music playlist of the songs sung that night
+  - One screen is the stage. Opening the stage on a second one leaves the song alone: that screen
+    stays quiet and offers **Move the stage here**. It takes over by itself if the first screen
+    closes or loses its connection for long enough
   - "Exit stage → Keep it running" leaves stage mode without ending anything
   - If the host's connection drops, the session waits 30 seconds for it to come back, which
     covers a page refresh or a Wi-Fi blip
@@ -854,9 +866,6 @@ How it works: [Sessions, Queue & Realtime](/domains/sessions-realtime).
 - [useSessionConnection.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/session/hooks/useSessionConnection.ts) - Connection logic
 
 **Known Limitations:**
-- If the host has two owner devices connected (the TV and their signed-in phone) and either one
-  drops, the session ends 30 seconds later even though the other is still connected (found in the
-  code, not yet reproduced)
 - The recap playlist is keyed by the 4-letter code, so a later session that reuses a code can get
   an old playlist
 
@@ -907,6 +916,32 @@ How it works: [Player, Stage & Performance](/domains/player-stage).
 - Play and Restart are always disabled on the phone; the TV starts songs by itself
 - No fullscreen button: the TV owns fullscreen
 
+### Live Page
+**As a host with an admin account, I want to run the night from a second device** so the stage can stay on the lyrics.
+
+**Features:**
+- **Admin → Live**, on a phone, tablet or laptop, and on several at once. It never plays sound or
+  takes over the stage
+- **Now singing:** song, singer, time, play/pause, restart, skip, vocal and music levels. Once the
+  song ends, Play becomes "Play next" with the singer's name and starts the turn the TV's handoff
+  screen shows
+- **Lyrics for this song:** the line on screen, earlier/later, and switching to another copy
+- **The rotation** (rotation mode): who sings next and the rotation in order, with the handoff
+  screen's buttons: skip their turn, add someone at the turn, remove anyone from the rotation (with
+  an undo)
+- **Up next:** move, remove and play now. Each song shows if it's processing, failed or has AI lyrics
+- **Queue a song for someone:** pick a name from the rotation or type a new one, search the
+  songbook, tap a song. For a guest without a phone, or a song that went in under the wrong name
+- **Redo AI lyrics:** transcribes a song again, or all of them in the background. A waiting song gets
+  the new lyrics; the song on stage gets them as a copy to switch to. Lyrics someone picked or
+  edited aren't replaced, and the old ones stay a copy
+
+**How it works:** [Sessions § The Live page](/domains/sessions-realtime#the-live-page),
+[Lyrics § Redo AI lyrics](/domains/lyrics-system#redo-ai-lyrics)
+
+**Key Files:**
+- [features/admin/live/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/admin/live) - The page
+
 ---
 
 ## 7. Background Processing
@@ -922,9 +957,11 @@ How it works: [Ingestion & Processing Pipeline](/domains/ingestion-pipeline).
 - Song lists refresh when a job finishes
 - Failed songs are hidden from the songbook. Adding the song again restarts it, and admins see
   them on the Failed songs page
+- Age-restricted YouTube videos download once an admin links a YouTube account (admin **YouTube
+  account** page). The page says when YouTube has signed the account out
 - Network and GPU memory failures retry by themselves after 1, 5, then 15 minutes
-- Library-wide maintenance (lyrics alignment, LRC offset sweep, re-downloading low-quality
-  audio, album covers, artist images…)
+- Library-wide maintenance (lyrics alignment, LRC offset sweep, checking lyrics against the
+  singing, re-downloading low-quality audio, album covers, artist images…)
   runs from the admin Background jobs page. A run can be paused, which frees the GPU after the
   song it's on, and resumed later from where it stopped
 
@@ -1163,11 +1200,11 @@ its sign-in (at most a day)
 | **Playback** | 7 features | ✅ Working (Now-Playing Bar not yet checked on the TV) |
 | **Lyrics** | 4 features | ⚠️ Paste doesn't clear synced lyrics |
 | **Session** | 3 features | ✅ All working |
-| **Performance** | 1 feature | ✅ Working (not yet checked on a phone) |
+| **Performance** | 2 features | ✅ Working (not yet checked on a phone) |
 | **Processing** | 3 features | ✅ Working (Processing List not yet checked on the TV) |
 | **Metadata** | 2 features | ✅ All working |
 | **Auth & Users** | 3 features | ⚠️ Registration is open |
-| **TOTAL** | **30 features** | |
+| **TOTAL** | **31 features** | |
 
 ---
 

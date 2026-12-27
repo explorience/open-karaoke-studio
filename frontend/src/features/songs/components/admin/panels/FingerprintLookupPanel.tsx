@@ -116,13 +116,6 @@ export const FingerprintLookupPanel: React.FC<ReplacePanelProps> = ({
                         {c.releaseType}
                       </p>
                     )}
-                    {c.duration != null && (
-                      <p className="text-xs text-muted-foreground/70">
-                        <span className="font-medium">Duration: </span>
-                        {Math.floor(c.duration / 60)}:
-                        {String(Math.round(c.duration % 60)).padStart(2, "0")}
-                      </p>
-                    )}
                   </div>
                 </div>
               </div>
@@ -131,8 +124,15 @@ export const FingerprintLookupPanel: React.FC<ReplacePanelProps> = ({
           {selected && (
             <Button
               size="sm"
-              disabled={applyMutation.isPending}
-              onClick={() => applyMutation.mutate(selected)}
+              disabled={
+                applyMutation.isPending || !selected.title || !selected.artist
+              }
+              onClick={() => {
+                const { title, artist } = selected;
+                if (title && artist) {
+                  applyMutation.mutate({ ...selected, title, artist });
+                }
+              }}
             >
               {applyMutation.isPending
                 ? "Applying..."

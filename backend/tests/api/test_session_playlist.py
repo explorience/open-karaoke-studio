@@ -14,6 +14,8 @@ from app.db.models import DbSong, Job, JobStatus, KaraokeSession, PerformanceHis
 from app.repositories.job_repository import JobRepository
 from app.utils.clock import utc_now
 
+pytestmark = pytest.mark.usefixtures("mock_user_row")
+
 SESSION_ID = "PLAY"
 
 

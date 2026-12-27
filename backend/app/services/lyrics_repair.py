@@ -10,17 +10,23 @@ from sqlalchemy.orm import Session
 from app.db.models import DbSong, LyricsOption, LyricsReport
 from app.services.file_service import FileService
 from app.services.lyrics_alignment import recompute_alignment_line_indices
+from app.services.processing_versions import WORD_TIMING_VERSION, is_behind
 
 logger = logging.getLogger(__name__)
 
-AlignmentRunMode = Literal["missing", "repair", "all", "retime", "options"]
+AlignmentRunMode = Literal[
+    "missing", "repair", "all", "retime", "retime_old", "options"
+]
 ALIGNMENT_RUN_MODES: tuple[AlignmentRunMode, ...] = (
     "missing",
     "repair",
     "all",
     "retime",
+    "retime_old",
     "options",
 )
+# Modes that keep each song's lyrics and redo only their timing (no remote fetch).
+RETIME_MODES: tuple[AlignmentRunMode, ...] = ("retime", "retime_old")
 # Options that come from a lyrics search, not from the song itself.
 _SEARCHED_SOURCES_EXCLUDED = ("stored", "transcript", "person")
 
@@ -104,6 +110,9 @@ def select_songs_for_alignment(
     - `all`: every song with vocals.
     - `retime`: every song with vocals and lyrics, to be re-timed keeping its
       lyrics (no remote fetch): for measuring an aligner change on the same words.
+    - `retime_old`: the same, only for processed songs whose word timing came
+      from an older version of alignment. Songs with words reported as wrong
+      are left out: with no remote fetch, a transcript could replace them.
     - `options`: songs whose lyrics were never searched for as options (every
       source asked, every result kept), hand-picked ones left alone; newest
       first, since new songs are the likeliest to have bad lyrics.
@@ -118,6 +127,12 @@ def select_songs_for_alignment(
         .distinct()
     }
 
+    words_reported_song_ids = {
+        row.song_id
+        for row in session.query(LyricsReport.song_id)
+        .filter(LyricsReport.kind == "words")
+        .distinct()
+    }
     searched_song_ids = {
         row.song_id
         for row in session.query(LyricsOption.song_id)
@@ -138,6 +153,13 @@ def select_songs_for_alignment(
             or (mode == "missing" and not song.word_synced_lyrics)
             or (mode == "repair" and reasons)
             or (mode == "retime" and (song.synced_lyrics or song.plain_lyrics))
+            or (
+                mode == "retime_old"
+                and (song.synced_lyrics or song.plain_lyrics)
+                and song.status == "processed"
+                and is_behind(song.word_timing_version, WORD_TIMING_VERSION)
+                and song.id not in words_reported_song_ids
+            )
             or (
                 mode == "options"
                 and song.lyrics_hand_picked_at is None

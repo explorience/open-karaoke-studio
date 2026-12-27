@@ -27,6 +27,7 @@ Optimized for 5–10 concurrent users, not enterprise.
 - Backend: `http://0.0.0.0:5123` · Frontend: `http://localhost:5193`
 - Services usually already run via tmux. **Do NOT start dev servers unless explicitly asked.**
 - **NEVER restart API/frontend via tmux** — they hot-reload automatically on file changes. (Celery does NOT hot-reload — see `.claude/rules/backend.md`.)
+- Prod is built from the working tree (`./scripts/docker-prod.sh update`), uncommitted files included. Git status and commits say nothing about what's deployed.
 - tmux session `open-karaoke-studio`, window 0 (`services`): pane 0.0 = API, 0.1 = Celery, 0.2 = Frontend.
 
 ```bash

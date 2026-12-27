@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type {
-  KaraokeQueueItemWithSong,
-  SessionTurn,
-} from "@/types/KaraokeQueue";
+import { makeQueueItem } from "@/test/factories";
+import type { SessionTurn } from "@/types/KaraokeQueue";
 import type { SessionPerformer } from "@/types/SessionPerformer";
 import { statusLabel, whosHere } from "./whosHere";
 
@@ -13,18 +11,8 @@ const performer = (
   is_active = true,
 ): SessionPerformer => ({ id, name, seat, is_active });
 
-const item = (
-  id: string,
-  performerId: number | null,
-): KaraokeQueueItemWithSong =>
-  ({
-    id,
-    performerId,
-    singer: "",
-    songId: "s",
-    position: 0,
-    addedAt: "",
-  }) as KaraokeQueueItemWithSong;
+const item = (id: number, performerId: number | null) =>
+  makeQueueItem({ id, performerId });
 
 const turn = (overrides: Partial<SessionTurn> = {}): SessionTurn => ({
   kind: "open",
@@ -45,8 +33,8 @@ describe("whosHere", () => {
   it("orders by the circle, which starts with whoever is up", () => {
     const rows = whosHere({
       roster,
-      current: item("10", 1),
-      upcoming: [item("11", 2)],
+      current: item(10, 1),
+      upcoming: [item(11, 2)],
       turn: turn({
         kind: "queued",
         performerId: 2,
@@ -70,7 +58,7 @@ describe("whosHere", () => {
     const rows = whosHere({
       roster: [...roster].reverse(),
       current: null,
-      upcoming: [item("11", 3), item("12", 1), item("13", 3)],
+      upcoming: [item(11, 3), item(12, 1), item(13, 3)],
       turn: turn(),
       presence: {},
     });
@@ -104,7 +92,7 @@ describe("whosHere", () => {
     const rows = whosHere({
       roster: [...roster, performer(4, "Dee", 3, false)],
       current: null,
-      upcoming: [item("11", 4)],
+      upcoming: [item(11, 4)],
       turn: turn(),
       presence: {},
     });

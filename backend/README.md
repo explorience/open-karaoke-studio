@@ -48,7 +48,8 @@ backend/
 ├── run_celery.sh           # Start the Celery worker
 ├── requirements-ml.txt     # Heavy ML stack (own Docker layer)
 ├── requirements.txt        # Runtime dependencies (includes the ML file)
-└── requirements-dev.txt    # Runtime + test and lint tools
+├── requirements-dev.txt    # Runtime + test and lint tools
+└── requirements.lock       # The exact version of every package
 ```
 
 ## Getting Started
@@ -70,7 +71,7 @@ backend/
    ```
 3. Install dependencies:
    ```bash
-   pip install -r requirements-dev.txt
+   pip install -r requirements-dev.txt -c requirements.lock
    ```
 
 ### Running the Backend
@@ -101,4 +102,7 @@ Run the test suite using `pytest`:
 ```bash
 pytest
 ```
+The backend tests run on PostgreSQL. They start a temporary server with `initdb` and `pg_ctl`
+(installed with PostgreSQL) and delete it afterwards. To use a running server instead, set
+`TEST_DATABASE_URL` to one you can create databases on.
 Tests are organized into `unit`, `integration`, and `jobs` categories.

@@ -2,6 +2,11 @@ import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { apiSend, useApiMutation, useApiQuery } from "@/hooks/api/useApi";
+import type {
+  LineFixSavedResponse,
+  LostLineFixResponse,
+  LyricsLineFixResponse,
+} from "@/types/api.gen";
 
 /**
  * How timing the fix's new words went: "pending" while it runs (they sit on
@@ -10,37 +15,13 @@ import { apiSend, useApiMutation, useApiQuery } from "@/hooks/api/useApi";
  * the next line, or only case or punctuation changed), "no_timing" when the
  * song has no word timing to patch (or no vocals to listen to).
  */
-export type LineFixAlignStatus = "pending" | "aligned" | "failed" | "no_timing";
+export type LineFixAlignStatus = LyricsLineFixResponse["alignStatus"];
 
-export interface LyricsLineFix {
-  id: number;
-  songId: string;
-  /** The lines before anyone fixed them, "\n"-joined. */
-  oldText: string;
-  /** The lines as fixed, "\n"-joined: may be more or fewer. */
-  newText: string;
-  /** The first line's LRC time when it was last fixed, in seconds. */
-  lineStart: number | null;
-  fixedBy: string | null;
-  createdAt: string | null;
-  updatedAt: string | null;
-  alignStatus: LineFixAlignStatus;
-  /** False when the lyrics no longer show the fix: its lines are gone or were changed. */
-  shown: boolean;
-}
+export type LyricsLineFix = LyricsLineFixResponse;
 
-export interface LostLyricsLineFix extends LyricsLineFix {
-  songTitle: string | null;
-  songArtist: string | null;
-}
+export type LostLyricsLineFix = LostLineFixResponse;
 
-interface SaveLineFixResponse {
-  /** null when the lines were typed back to their first text and the fix removed. */
-  fix: LyricsLineFix | null;
-  /** The changed lines as they read now, from this LRC line on. */
-  firstLine: number;
-  lines: string[];
-}
+type SaveLineFixResponse = LineFixSavedResponse;
 
 export interface SaveLineFixVariables {
   songId: string;

@@ -28,7 +28,7 @@ export function LyricsTab({
   };
 
   // Function to render a preview of lyrics
-  const renderLyricsPreview = (lyrics?: string, isSynced = false) => {
+  const renderLyricsPreview = (lyrics?: string | null, isSynced = false) => {
     if (!lyrics)
       return (
         <span className="text-muted-foreground italic">

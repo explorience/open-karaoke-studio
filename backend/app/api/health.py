@@ -7,12 +7,13 @@ import time
 from datetime import datetime
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+
+from app.schemas.base import ApiModel
 
 router = APIRouter(prefix="/api", tags=["health"])
 
 
-class HealthResponse(BaseModel):
+class HealthResponse(ApiModel):
     status: str
     framework: str
     timestamp: datetime

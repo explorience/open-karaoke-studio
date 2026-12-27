@@ -1,21 +1,9 @@
 import { useEffect, useRef } from "react";
 
 import { apiSend, useApiMutation, useApiQuery } from "@/hooks/api/useApi";
-import type { InstrumentalInterval, WordTimestamp } from "@/utils/lrcParser";
+import type { WordAlignmentResponse } from "@/types/api.gen";
 
-interface AlignmentData {
-  words: WordTimestamp[];
-  instrumental_intervals?: InstrumentalInterval[];
-  language: string;
-  aligned_at: string;
-  word_count: number;
-  line_count: number;
-  mean_score?: number;
-}
-
-interface AlignmentResponse {
-  alignment: AlignmentData | null;
-}
+type AlignmentResponse = WordAlignmentResponse;
 
 /**
  * Fetch stored word-level alignment data for a song.

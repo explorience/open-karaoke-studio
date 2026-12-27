@@ -30,6 +30,10 @@ interface SongManagementHeaderProps {
 }
 
 const STATUS_CONFIG = {
+  pending: {
+    label: "Queued",
+    className: "text-warning-strong border-warning/50",
+  },
   processing: {
     label: "Processing",
     className: "text-warning-strong border-warning/50",

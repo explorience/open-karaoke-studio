@@ -22,7 +22,6 @@ from sqlalchemy.orm import Session
 from app.db.models import (
     KaraokeQueueItem,
     KaraokeSession,
-    PerformanceHistory,
     SessionPerformer,
     SessionPlaybackState,
 )
@@ -169,28 +168,6 @@ def _point_after(
     session.turn_performer_id = circle[index % len(circle)].id
 
 
-def _has_sung(
-    db: Session, session: KaraokeSession, performer: SessionPerformer
-) -> bool:
-    """Whether `performer` has had a song in this session.
-
-    Any history row counts, finished or not: a song stopped halfway was still
-    their turn. A song that didn't finish is only written when the *next* song
-    starts, so the caller must have added the previous song's row first; it is
-    flushed here so the query sees it.
-    """
-    db.flush()
-    return (
-        db.query(PerformanceHistory.id)
-        .filter(
-            PerformanceHistory.session_id == session.session_id,
-            PerformanceHistory.performer_id == performer.id,
-        )
-        .first()
-        is not None
-    )
-
-
 def record_play(
     db: Session,
     session: KaraokeSession,
@@ -199,18 +176,16 @@ def record_play(
 ) -> None:
     """Record that `item` has started. Called by `/play`, and nowhere else.
 
-    The turn follows whoever sings, so the circle never holds a debt that the
-    screen doesn't show:
+    Nobody who is waiting loses their place, and the circle never holds a debt
+    that the screen doesn't show:
 
     - The holder's song (bumped or not) is their turn: the pointer moves on.
     - A bump on anyone else's song is an extra song ("Grandma's leaving, let her
-      sing now"): the pointer stays on the holder.
-    - Anyone else's song is their turn, taken early: the pointer moves to the
-      seat after them. Whoever was between the holder and them waits a lap.
-    - Except a first song of the night: a walk-up is seated at the end of the
-      circle, so following them would skip everyone from the holder to the end.
-      They're seated at the turn instead, just ahead of the holder, who is
-      still up next.
+      sing now"): the pointer stays on the holder and no seat moves.
+    - Anyone else's song is their turn, taken early (played from the rail, Next
+      on an empty seat, a walk-up's first song): they're seated just ahead of
+      the holder, who is still up next. Everyone waits that one song and no
+      more, and the singer gives up the later seat they had this lap.
 
     The pointer before and after is kept on `playback_state`, so a song that
     never starts can give the turn back (`give_back_turn`).
@@ -247,13 +222,11 @@ def _move_pointer_for_play(
         advance_pointer(db, session)
     elif was_bumped:
         return
-    elif not _has_sung(db, session, performer):
+    else:
         _seat_before(db, session, performer, holder)
         # Pinned: an unset pointer falls back to the first seat, which may
         # now be theirs.
         session.turn_performer_id = holder.id
-    else:
-        _point_after(session, circle, performer)
 
 
 def give_back_turn(
@@ -266,12 +239,15 @@ def give_back_turn(
     pointer goes back to where it was before `/play`: the handoff screen names
     the same singer again. Only if nothing else has moved the pointer since (a
     skip, a remove, an insert) and that singer is still in the circle;
-    otherwise the newer move stands. Calling it twice changes nothing.
-    Returns whether the pointer moved.
+    otherwise the newer move stands. Returns whether the pointer moved.
 
-    A walk-up's first song keeps the seat it gave them. They're just ahead of
-    the holder, and since nothing was logged, their next song is still their
-    first and seats them at the turn again.
+    It happens once per song: giving back clears `turn_after_play_id`. A skip
+    after a give-back lands the pointer on the very seat `/play` had put it on,
+    so a second give-back (when the failed song is then replaced) would undo
+    that skip.
+
+    An out-of-turn song didn't move the pointer, so there's nothing to give
+    back; the seat it gave its singer (just ahead of the holder) is kept.
     """
     if playback_state.started or session.queue_order_mode != "rotation":
         return False
@@ -285,6 +261,7 @@ def give_back_turn(
     if holder is None or not holder.is_active:
         return False
     session.turn_performer_id = before
+    playback_state.turn_after_play_id = None
     logger.info(
         "Song didn't start in session %s: the turn goes back to %r",
         session.session_id,
@@ -297,20 +274,23 @@ def retake_turn(
     db: Session, session: KaraokeSession, playback_state: SessionPlaybackState
 ) -> bool:
     """The loaded song has started after all (Try Again worked): redo the turn
-    `give_back_turn` undid. A no-op when nothing was given back. Returns whether
-    the pointer moved."""
+    `give_back_turn` undid. A no-op when nothing was given back, or when the
+    pointer has moved since. Returns whether the pointer moved.
+
+    Only the holder's own song moves the pointer (`record_play`), so the turn
+    to redo is always "the holder sang: on to the next seat"."""
     if session.queue_order_mode != "rotation":
         return False
     before = playback_state.turn_before_play_id
-    after = playback_state.turn_after_play_id
-    if before is None or after is None or before == after:
+    if before is None or playback_state.turn_after_play_id is not None:
         return False
     if session.turn_performer_id != before:
         return False
-    performer = db.get(SessionPerformer, after)
-    if performer is None or not performer.is_active:
+    holder = db.get(SessionPerformer, before)
+    if holder is None or not holder.is_active:
         return False
-    session.turn_performer_id = after
+    advance_pointer(db, session)
+    playback_state.turn_after_play_id = session.turn_performer_id
     return True
 
 

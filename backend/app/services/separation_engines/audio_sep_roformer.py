@@ -12,7 +12,7 @@ Cons: High peak VRAM usage
 import logging
 import threading
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional
 
 import torch
 

@@ -77,6 +77,8 @@ _OWN_END_TAIL = 2.0
 _LAST_LINE_ESTIMATE = 3.0
 # Words typed where nothing was sung get at least this long between them.
 _MIN_INSERT_SPAN = 0.3
+# The same line in two transcripts of one recording starts within this, in seconds.
+_SAME_PLACE_SECONDS = 3.0
 # Lines whose start is worked out are kept at least this far apart, in seconds.
 _LINE_GAP = 0.01
 
@@ -792,6 +794,139 @@ def span_window(
     if end - start < _MIN_WINDOW:
         end = start + _MIN_WINDOW
     return round(start, 3), round(end, 3)
+
+
+def _line_times(
+    content: str, payload: Optional[Mapping[str, Any]]
+) -> Optional[dict[str, Any]]:
+    """The word timing of `content`: `payload`, or an estimate from its line times."""
+    if payload and payload.get("words"):
+        return dict(payload)
+    lines = _synced_lines(content)
+    words = estimate_block_words(content, Block(0, len(lines)))
+    return {"words": words} if words else None
+
+
+def _put_lines_at_their_time(
+    content: str,
+    payload: Mapping[str, Any],
+    new_lines: Sequence[tuple[float, str]],
+    new_words: Sequence[Sequence[Mapping[str, Any]]],
+    span: tuple[float, float],
+) -> tuple[str, dict[str, Any]]:
+    """`content` with everything sung during `span` replaced by `new_lines`.
+
+    A line sung partly outside it keeps the words that are.
+    """
+    start, end = span
+    rebuilt: list[tuple[float, str, list[Mapping[str, Any]]]] = []
+
+    def add(timestamp: float, words: Sequence[Mapping[str, Any]]) -> None:
+        if words:
+            text = " ".join(str(word["word"]) for word in words)
+            rebuilt.append((timestamp, text, list(words)))
+
+    lines = _synced_lines(content)
+    for index, line in enumerate(lines):
+        timestamp = float(line.timestamp or 0.0)
+        words = block_words(payload, Block(index, 1))
+        if not words:
+            if line_key(line.text) or not start < timestamp < end:
+                rebuilt.append((timestamp, line.text, []))
+            continue
+        middles = [(float(w["start"]) + float(w["end"])) / 2 for w in words]
+        before = [w for w, middle in zip(words, middles) if middle < start]
+        after = [w for w, middle in zip(words, middles) if middle > end]
+        if len(before) == len(words) or len(after) == len(words):
+            rebuilt.append((timestamp, line.text, list(words)))
+            continue
+        add(timestamp, before)
+        if after:
+            add(max(float(after[0]["start"]), end), after)
+    for (timestamp, text), words in zip(new_lines, new_words):
+        rebuilt.append((timestamp, text, list(words)))
+
+    rebuilt.sort(key=lambda line: line[0])
+    moved = [
+        {**word, "line_index": index}
+        for index, (_, _, words) in enumerate(rebuilt)
+        for word in words
+    ]
+    return (
+        "\n".join(
+            format_lrc_timestamp(timestamp) + text for timestamp, text, _ in rebuilt
+        ),
+        replace_block_words(dict(payload), Block(0, len(lines)), len(rebuilt), moved),
+    )
+
+
+def carry_fixes_over(
+    old_lrc: Optional[str],
+    old_payload: Optional[Mapping[str, Any]],
+    fixes: Sequence[LineFixLike],
+    new_lrc: str,
+    new_payload: Optional[Mapping[str, Any]],
+) -> tuple[str, Optional[dict[str, Any]]]:
+    """A new transcript of the same recording, with the fixes the old one shows.
+
+    Both are timed to the same singing, so a fix goes where it is now: on lines
+    that read as the fix does (before or after it) around the same time, and if
+    the new transcript has none, in place of whatever it heard there.
+    """
+    payload = dict(new_payload) if new_payload else None
+    if not old_lrc or not old_lrc.strip():
+        return new_lrc, payload
+    old_lines = _synced_lines(old_lrc)
+    old_timing = _line_times(old_lrc, old_payload)
+    for fix in fixes:
+        fixed = fix_lines(fix.new_text)
+        old_block = _locate(old_lines, fix)
+        if old_block is None or not _block_shows(old_lines, old_block, fixed):
+            continue  # Lost already, or a later fix rewrote its lines.
+        shown_at = float(old_lines[old_block.start].timestamp or 0.0)
+
+        lines = _synced_lines(new_lrc)
+        near = [
+            (abs(float(lines[block.start].timestamp or 0.0) - shown_at), block)
+            for block in _candidates(lines, _shapes(fix_lines(fix.old_text), fixed))
+        ]
+        near = [entry for entry in near if entry[0] <= _SAME_PLACE_SECONDS]
+        if near:
+            block = min(near, key=lambda entry: entry[0])[1]
+            if [line.text for line in lines[block.start : block.end]] == fixed:
+                continue
+            words = block_words(payload, block) if payload else None
+            new_lrc, timing = retime_synced_block(new_lrc, block, fixed, words)
+            if payload:
+                payload = replace_block_words(payload, block, len(fixed), timing.words)
+            continue
+
+        per_line = [
+            block_words(old_timing or {}, Block(index, 1))
+            for index in range(old_block.start, old_block.end)
+        ]
+        sung = [word for words in per_line for word in words]
+        span = (
+            (
+                min(float(word["start"]) for word in sung),
+                max(float(word["end"]) for word in sung),
+            )
+            if sung
+            else (shown_at, shown_at + _LAST_LINE_ESTIMATE)
+        )
+        timing_now = _line_times(new_lrc, payload) or {"words": []}
+        new_lrc, moved = _put_lines_at_their_time(
+            new_lrc,
+            timing_now,
+            [
+                (float(line.timestamp or 0.0), line.text)
+                for line in old_lines[old_block.start : old_block.end]
+            ],
+            per_line,
+            span,
+        )
+        payload = moved if payload else None
+    return new_lrc, payload
 
 
 def read_word_payload(raw: Optional[str]) -> Optional[dict[str, Any]]:

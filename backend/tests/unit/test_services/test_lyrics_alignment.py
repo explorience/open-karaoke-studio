@@ -116,6 +116,36 @@ def test_assign_line_indices_mismatch_falls_back_safely():
     assert aligned is None
 
 
+def test_punctuation_whisperx_hands_back_twice_is_dropped():
+    """It splits "forever!?" into two sentences and repeats the "?"."""
+    segments = [{"text": "Love me forever!?"}, {"text": "Do you need me!?"}]
+    input_tokens = _segments_to_input_tokens(segments, line_indices=[0, 1])
+    sentences = ["Love me forever!?", "?", "Do you need me!?", "?"]
+    result_segments = [
+        {"words": [_output_word(word, i) for word in sentence.split()]}
+        for i, sentence in enumerate(sentences)
+    ]
+
+    aligned = _assign_line_indices(result_segments, input_tokens)
+
+    assert aligned is not None
+    assert [w["word"] for w in aligned] == [word for _, word in input_tokens]
+    assert [w["line_index"] for w in aligned] == [0, 0, 0, 1, 1, 1, 1]
+
+
+def test_punctuation_that_is_in_the_text_is_kept():
+    segments = [{"text": "Really? ? Yes"}]
+    input_tokens = _segments_to_input_tokens(segments, line_indices=[0])
+    result_segments = [
+        {"words": [_output_word(w, i) for i, w in enumerate(["Really?", "?", "Yes"])]}
+    ]
+
+    aligned = _assign_line_indices(result_segments, input_tokens)
+
+    assert aligned is not None
+    assert [w["word"] for w in aligned] == ["Really?", "?", "Yes"]
+
+
 def test_assign_line_indices_by_segment_position_is_the_old_behaviour():
     """The fallback exists purely so a divergence can't store data worse than
     before this fix — it should reproduce the previous seg_idx-based mapping."""
@@ -234,6 +264,20 @@ def test_recompute_line_indices_from_stored_words_synced():
     assert [w["line_index"] for w in recomputed] == [0, 0, 0, 2, 2, 2]
     # Timings are untouched — only the label changes.
     assert [w["start"] for w in recomputed] == [w["start"] for w in words]
+
+
+def test_recompute_drops_repeated_punctuation_from_stored_words():
+    lrc = "[00:01.00]Love me forever!?\n[00:03.00]Let me sleep\n"
+    stored = ["Love", "me", "forever!?", "?", "Let", "me", "sleep"]
+    words = [
+        AlignedWord(word=w, start=i * 0.3, end=i * 0.3 + 0.3, score=0.9, line_index=99)
+        for i, w in enumerate(stored)
+    ]
+
+    recomputed = recompute_alignment_line_indices(words, content=lrc)
+
+    assert recomputed is not None
+    assert [w["line_index"] for w in recomputed] == [0, 0, 0, 1, 1, 1]
 
 
 def test_recompute_line_indices_returns_none_on_divergence():

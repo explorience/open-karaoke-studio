@@ -30,6 +30,31 @@ def test_credit_lines_are_stripped_from_synced_lyrics():
     assert clean_synced(lrc) == "[00:12.30]Girl I wanna lay you down"
 
 
+def test_a_line_with_several_times_is_written_out_in_sung_order():
+    lrc = (
+        "[ti:Song]\n"
+        "[00:20.00][01:20.50]Chorus line\n"
+        "[00:10.00]First verse\n"
+        "[00:30.00] [01:30.00]\n"
+        "[01:00.00]Second verse"
+    )
+
+    assert clean_synced(lrc) == (
+        "[00:10.00]First verse\n"
+        "[00:20.00]Chorus line\n"
+        "[00:30.00]\n"
+        "[01:00.00]Second verse\n"
+        "[01:20.50]Chorus line\n"
+        "[01:30.00]"
+    )
+
+
+def test_lines_with_one_time_each_are_left_in_order():
+    lrc = "[00:10.00]One\n[00:09.00]Two"
+
+    assert clean_synced(lrc) == lrc
+
+
 def test_youtube_music_timed_lines_become_lrc_with_the_listed_length():
     ytmusic = MagicMock()
     ytmusic.get_watch_playlist.return_value = {

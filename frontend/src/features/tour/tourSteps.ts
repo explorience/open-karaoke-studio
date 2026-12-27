@@ -16,6 +16,7 @@
  */
 
 import type { TrackerRow } from "@/features/songs/processing/jobTimeline";
+import type { LyricsType } from "@/types/Song";
 
 export const TOUR_STEPS = [
   /** Turn the sound on. The click is the gesture that lets audio play. */
@@ -193,7 +194,7 @@ export function progressSignature(row: TrackerRow | undefined): string | null {
 export interface FallbackCandidate {
   id: string;
   status?: string;
-  syncedLyrics?: string;
+  lyricsType?: LyricsType | null;
 }
 
 /**
@@ -210,7 +211,9 @@ export function pickFallbackSong<T extends FallbackCandidate>(
   const playable = songs.filter(
     (s) => s.status === "processed" && !excludeIds.includes(s.id),
   );
-  const withLyrics = playable.filter((s) => Boolean(s.syncedLyrics));
+  const withLyrics = playable.filter(
+    (s) => s.lyricsType === "synced" || s.lyricsType === "word-synced",
+  );
   const pool = withLyrics.length ? withLyrics : playable;
   if (pool.length === 0) return null;
   let hash = 0;

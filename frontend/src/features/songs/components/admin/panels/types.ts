@@ -1,37 +1,17 @@
 import { Song } from "@/types/Song";
+import type {
+  FingerprintCandidate,
+  MusicBrainzRecording,
+  ReplacementValidationResponse,
+} from "@/types/api.gen";
+
+export type { FingerprintCandidate };
 
 export interface ReplacePanelProps {
   song: Song;
   onDone: () => void;
 }
 
-export interface FingerprintCandidate {
-  score: number;
-  recordingId: string;
-  title: string;
-  artist: string;
-  album?: string | null;
-  year?: number | null;
-  duration?: number | null;
-  releaseType?: string | null;
-}
+export type ValidationResult = ReplacementValidationResponse;
 
-export interface ValidationResult {
-  validated: boolean;
-  acoustidStatus: string;
-  acoustidScore: number | null;
-  musicbrainzId: string | null;
-  title: string | null;
-  artist: string | null;
-  message: string;
-}
-
-export interface MusicBrainzResult {
-  score: number;
-  recordingId: string;
-  title: string;
-  artist: string;
-  album: string;
-  releaseDate: string;
-  duration: number | null;
-}
+export type MusicBrainzResult = MusicBrainzRecording;

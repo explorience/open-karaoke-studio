@@ -3,23 +3,33 @@ Pydantic Schemas for Song objects.
 """
 
 from datetime import datetime
-from typing import Any, List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.base import ApiModel, stored
 
 # ============================================================================
 # Pydantic Models for Songs
 # ============================================================================
 
 
-class SongArtistRef(BaseModel):
+ArtistRole = stored("primary", "featured")
+FingerprintStatus = stored(
+    "not_checked", "matched", "suggested", "no_match", "ambiguous", "skipped", "failed"
+)
+SongStatus = stored("pending", "queued", "processing", "processed", "error")
+LyricsType = Literal["word-synced", "synced", "plain"]
+
+
+class SongArtistRef(ApiModel):
     """Structured artist credit on a song."""
 
     id: int
     name: str
-    role: str  # 'primary' | 'featured'
-    # The name as this recording prints it, when it differs from `name`
+    role: ArtistRole
     creditedAs: Optional[str] = None
+    """The name as this recording prints it, when it differs from `name`"""
 
 
 class SongArtistCredit(BaseModel):
@@ -37,7 +47,7 @@ class SongArtistCredit(BaseModel):
         return v
 
 
-class AcoustIdSuggestion(BaseModel):
+class AcoustIdSuggestion(ApiModel):
     """The recording AcoustID found when it named the song differently."""
 
     recordingId: str
@@ -45,8 +55,8 @@ class AcoustIdSuggestion(BaseModel):
     artist: Optional[str] = None
 
 
-class SongResponse(BaseModel):
-    """Full song response model"""
+class SongSummary(ApiModel):
+    """A song as lists send it: everything but the lyrics text"""
 
     id: str
     title: str
@@ -54,66 +64,76 @@ class SongResponse(BaseModel):
     duration: Optional[float] = None
     dateAdded: Optional[datetime] = None
 
-    # Only three-track songs have a separate backing vocal stem
     backingVocalPath: Optional[str] = None
+    """Only three-track songs have a separate backing vocal stem"""
     thumbnail: Optional[str] = None
 
-    # Source
     source: Optional[str] = None
     sourceUrl: Optional[str] = None
     videoId: Optional[str] = None
-    # The video's picture is the album cover (an album track upload)
     videoIsAlbumArt: Optional[bool] = None
+    """The video's picture is the album cover (an album track upload)"""
 
-    # Metadata
     album: Optional[str] = None
     releaseDate: Optional[str] = None
     year: Optional[int] = None
-    showName: Optional[str] = None  # Musical/soundtrack, e.g. "Wicked"
-    language: Optional[str] = None  # Sung language, Whisper code ("en", "fr")
-    # Lyrics
-    # A person saved the lyrics; automatic runs only time them
+    showName: Optional[str] = None
+    '''Musical/soundtrack, e.g. "Wicked"'''
+    language: Optional[str] = None
+    """Sung language, Whisper code ("en", "fr")"""
+    lyricsType: Optional[LyricsType] = None
+    """The best kind of lyrics the song has: what a list shows as a badge"""
     lyricsHandPicked: bool = False
-    # The lyrics are an AI transcript of the recording; some words may be wrong
+    """A person saved the lyrics; automatic runs only time them"""
     lyricsFromTranscript: bool = False
-    plainLyrics: Optional[str] = None
-    syncedLyrics: Optional[str] = None
-    wordSyncedLyrics: Optional[str] = None
+    """The lyrics are an AI transcript of the recording; some words may be wrong"""
+    lyricsOptionId: Optional[int] = None
+    """The lyrics option on screen; None before options have been found"""
 
     explicit: Optional[bool] = None
-    # A person set the album name; automatic album lookups skip the song
     albumHandSet: bool = False
+    """A person set the album name; automatic album lookups skip the song"""
 
-    # Relational IDs and computed cover URL
     artistId: Optional[int] = None
     albumId: Optional[int] = None
     albumCoverUrl: Optional[str] = None
 
-    # Processing metadata
-    engineType: Optional[str] = None  # Separation engine used
-    vocalRangeLow: Optional[str] = None  # Lowest sung note, e.g. "G2"
-    vocalRangeHigh: Optional[str] = None  # Highest sung note, e.g. "E5"
+    engineType: Optional[str] = None
+    """Separation engine used"""
+    vocalRangeLow: Optional[str] = None
+    '''Lowest sung note, e.g. "G2"'''
+    vocalRangeHigh: Optional[str] = None
+    '''Highest sung note, e.g. "E5"'''
 
-    # Loudness normalization
-    loudnessLufs: Optional[float] = None  # EBU R128 integrated loudness
-    truePeakDbtp: Optional[float] = None  # Loudest instant, in dB true peak
-    gainDb: Optional[float] = None  # Correction the player applies
+    loudnessLufs: Optional[float] = None
+    """EBU R128 integrated loudness"""
+    truePeakDbtp: Optional[float] = None
+    """Loudest instant, in dB true peak"""
+    gainDb: Optional[float] = None
+    """Correction the player applies"""
 
-    # AcoustID fingerprinting
     musicbrainzRecordingId: Optional[str] = None
     acoustidScore: Optional[float] = None
-    acoustidFingerprintStatus: Optional[str] = None
+    acoustidFingerprintStatus: Optional[FingerprintStatus] = None
     acoustidSuggestion: Optional[AcoustIdSuggestion] = None
-    metadataConfirmed: bool = False  # A person set the title/artist
+    metadataConfirmed: bool = False
+    """A person set the title/artist"""
 
-    # Structured artist credits
     artists: List[SongArtistRef] = []
 
-    status: str = "processed"
+    status: SongStatus = "processed"
     errorMessage: Optional[str] = None
     failedAt: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SongResponse(SongSummary):
+    """One song in full. Word timing alone averages 25 KB, so lists leave it out."""
+
+    plainLyrics: Optional[str] = None
+    syncedLyrics: Optional[str] = None
+    wordSyncedLyrics: Optional[str] = None
 
 
 class SongCreateRequest(BaseModel):
@@ -181,11 +201,11 @@ class SongUpdateRequest(BaseModel):
         return v.strip() if v else v
 
 
-class SongFromUploadResponse(BaseModel):
+class SongFromUploadResponse(ApiModel):
     songId: str
     jobId: str
-    # True when the upload went to the song's failed copy instead of a new one
     restarted: bool
+    """True when the upload went to the song's failed copy instead of a new one"""
 
 
 class SongReprocessRequest(BaseModel):
@@ -267,7 +287,7 @@ class FingerprintApplyRequest(BaseModel):
     score: float = Field(..., ge=0.0, le=1.0)
 
 
-class PaginationInfo(BaseModel):
+class PaginationInfo(ApiModel):
     """Pagination metadata"""
 
     total: int
@@ -276,22 +296,22 @@ class PaginationInfo(BaseModel):
     hasMore: bool
 
 
-class SongSearchResponse(BaseModel):
+class SongSearchResponse(ApiModel):
     """Response model for song search"""
 
-    songs: List[SongResponse]
+    songs: List[SongSummary]
     pagination: PaginationInfo
 
 
-class ArtistInfo(BaseModel):
+class ArtistInfo(ApiModel):
     """Artist information with song count"""
 
     artist: str
     songCount: int
-    songs: List[SongResponse]
+    songs: List[SongSummary]
 
 
-class ArtistSearchResponse(BaseModel):
+class ArtistSearchResponse(ApiModel):
     """Response model for artist-grouped search"""
 
     artists: List[ArtistInfo]
@@ -300,7 +320,33 @@ class ArtistSearchResponse(BaseModel):
     pagination: PaginationInfo
 
 
-class MetadataIssue(BaseModel):
+class ArtistSongSummary(SongSummary):
+    """A song in an artist's list, with the artist's role on it"""
+
+    role: Literal["primary", "featured"]
+
+
+class ArtistRef(ApiModel):
+    id: int
+    name: str
+    youtubeMusicArtistId: Optional[str] = None
+
+
+class ArtistSongsResponse(ApiModel):
+    """Their own songs first, then the ones they're featured on"""
+
+    songs: List[ArtistSongSummary]
+    artist: ArtistRef
+    pagination: PaginationInfo
+
+
+class ShowSongsResponse(ApiModel):
+    songs: List[SongSummary]
+    show: str
+    pagination: PaginationInfo
+
+
+class MetadataIssue(ApiModel):
     """A single metadata quality issue detected on a song."""
 
     type: str
@@ -308,7 +354,7 @@ class MetadataIssue(BaseModel):
     severity: Literal["error", "warning", "info"]
 
 
-class FlaggedSong(BaseModel):
+class FlaggedSong(ApiModel):
     """A song with one or more metadata quality issues."""
 
     id: str
@@ -316,30 +362,33 @@ class FlaggedSong(BaseModel):
     artist: str
     date_added: Optional[str] = None
     source: Optional[str] = None
-    status: str = "processed"
+    status: SongStatus = "processed"
     issues: List[MetadataIssue]
 
 
-class MetadataAuditResponse(BaseModel):
+class MetadataAuditResponse(ApiModel):
     """Response for the metadata quality audit endpoint."""
 
     flagged_songs: List[FlaggedSong]
-    summary: dict
+    summary: Dict[str, int]
     total_songs_scanned: int
     total_flagged: int
 
 
-class ReplacementValidationResponse(BaseModel):
+class ReplacementValidationResponse(ApiModel):
     """Response for replacement audio validation with AcoustID"""
 
     validated: bool
-    audioPath: Optional[str] = None  # Temp path if validation was successful
-    acoustidStatus: str  # "matched" | "no_match" | "failed"
+    audioPath: Optional[str] = None
+    """Temp path if validation was successful"""
+    acoustidStatus: str
+    """What AcoustID made of it: "matched", "no_match", "failed"..."""
     acoustidScore: Optional[float] = None
     musicbrainzId: Optional[str] = None
     title: Optional[str] = None
     artist: Optional[str] = None
-    message: str  # Human-readable status message
+    message: str
+    """Human-readable status message"""
 
 
 class SplitArtistCreditsRequest(BaseModel):

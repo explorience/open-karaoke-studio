@@ -68,7 +68,7 @@ Reference pages sit beside them: the [API reference](api-reference.md), the
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui, TanStack Query (server state), Zustand (client state), React Router |
 | Backend | FastAPI on Uvicorn, SQLAlchemy 2.0, Alembic, Pydantic, slowapi (rate limits) |
 | Background work | Celery with a Redis broker |
-| Database | PostgreSQL (`DATABASE_URL` is required; the backend tests use a throwaway SQLite file) |
+| Database | PostgreSQL (`DATABASE_URL` is required; the backend tests run on a throwaway PostgreSQL database) |
 | Audio | yt-dlp, Demucs and Roformer models (audio-separator) for separation, ffmpeg `loudnorm` for loudness, librosa for vocal range |
 | Lyrics | WhisperX / faster-whisper for alignment and transcription |
 | Deployment | Docker Compose: `postgres`, `redis`, `api`, `celery`, and `frontend` (nginx serving the build and proxying `/api`) |
@@ -106,6 +106,7 @@ by feature under `features/`, with shared stores in `stores/` and API hooks in `
 | `songs`, `artists`, `artist_aliases`, `song_artists`, `albums` | [Song & Library Metadata](domains/song-library.md#the-data-model) |
 | Lyrics columns on `songs`, `lyrics_reports`, `lyrics_feedback` | [Lyrics System](domains/lyrics-system.md) |
 | `jobs`, `batch_runs` | [Ingestion Pipeline](domains/ingestion-pipeline.md), [Admin API](api/admin.md) |
+| `youtube_account` | [Ingestion Pipeline](domains/ingestion-pipeline.md#age-restricted-videos) |
 | `karaoke_sessions`, `session_devices`, `session_performers`, `karaoke_queue`, `session_playback_states` | [Sessions, Queue & Realtime](domains/sessions-realtime.md#the-data-model) |
 | `performance_history` | [Player, Stage & Performance](domains/player-stage.md#performance-history) |
 | `users`, `host_settings` | [Platform Foundations](domains/platform-foundations.md#accounts-and-the-jwt) |

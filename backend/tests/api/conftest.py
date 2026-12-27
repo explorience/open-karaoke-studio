@@ -19,6 +19,7 @@ from app.api.dependencies import (
     require_host_or_session_member,
 )
 from app.db.database import SessionLocal
+from app.db.models import User
 
 
 def _get_mock_user():
@@ -30,8 +31,8 @@ def _get_mock_user():
     # Explicit: a MagicMock attribute would otherwise be truthy and trip
     # demo-quota logic on every test that resolves the requester.
     mock_user.is_demo = False
-    # Likewise explicit: this reaches the DB as a device's display_name, and SQLite cannot
-    # bind a MagicMock.
+    # Likewise explicit: this reaches the DB as a device's display_name, and a
+    # MagicMock cannot be bound to a column.
     mock_user.display_name = "testuser"
     return mock_user
 
@@ -65,6 +66,19 @@ def unauthenticated_client():
     """
     with TestClient(create_test_app()) as client:
         yield client
+
+
+@pytest.fixture
+def mock_user_row():
+    """The `users` row for the mock user, for tests that write rows pointing at it.
+
+    It must be the first user the test creates, so it takes id 1.
+    """
+    with SessionLocal() as session:
+        user = User(username="mock-user", is_admin=True, is_host=True)
+        session.add(user)
+        session.commit()
+        assert user.id == _get_mock_user().id
 
 
 @pytest.fixture

@@ -15,8 +15,8 @@ import { StemPreview } from "./StemPreview";
  */
 export const KaraokePreview: React.FC<{
   songId: string;
-  syncedLyrics?: string;
-  plainLyrics?: string;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
 }> = ({ songId, syncedLyrics, plainLyrics }) => {
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);

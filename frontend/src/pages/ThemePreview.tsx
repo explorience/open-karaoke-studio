@@ -36,10 +36,10 @@ import { singerSwatchKey, swatchText, swatchTile } from "@/lib/swatch";
 import { cn } from "@/lib/utils";
 import type {
   KaraokeQueueItemWithSong,
+  QueueSong,
   SessionTurn,
 } from "@/types/KaraokeQueue";
 import type { SessionPerformer } from "@/types/SessionPerformer";
-import type { Song } from "@/types/Song";
 
 // ---- The made-up night ------------------------------------------------------
 
@@ -58,7 +58,7 @@ const ROSTER: SessionPerformer[] = [
   "Noor",
 ].map((name, i) => ({ id: 101 + i, name, seat: i, is_active: true }));
 
-const SONGS: Song[] = [
+const SONGS: QueueSong[] = [
   ["Midnight Static", "The Neon Saints"],
   ["Paper Planes Over Ohio", "June Harbor"],
   ["Cassette Heart", "Velvet Arcade"],
@@ -72,8 +72,14 @@ const SONGS: Song[] = [
   id: `preview-${i}`,
   title,
   artist,
+  album: null,
   duration: 200 + i * 13,
+  coverArt: null,
+  syncedLyrics: null,
+  plainLyrics: null,
   status: "processed",
+  lyricsFromTranscript: false,
+  lyricsHandPicked: false,
 }));
 
 const item = (
@@ -81,7 +87,7 @@ const item = (
   performer: SessionPerformer | null,
   singer = performer?.name ?? "",
 ): KaraokeQueueItemWithSong => ({
-  id: String(900 + n),
+  id: 900 + n,
   songId: SONGS[n].id,
   singer,
   performerId: performer?.id ?? null,
@@ -102,7 +108,7 @@ const turnFor = (hasSong: boolean): SessionTurn => ({
   kind: hasSong ? "queued" : "empty_seat",
   performerId: ROSTER[1].id,
   performerName: ROSTER[1].name,
-  itemId: hasSong ? Number(UPCOMING[0].id) : null,
+  itemId: hasSong ? UPCOMING[0].id : null,
   circle: [...ROSTER.slice(1), ROSTER[0]].map(({ id, name }) => ({ id, name })),
 });
 

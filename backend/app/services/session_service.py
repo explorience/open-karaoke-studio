@@ -13,6 +13,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.db.models import KaraokeSession, SessionDevice
+from app.utils.clock import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,24 @@ def deactivate_session(db: Session, session_id: str) -> bool:
 
     logger.info("Session %s deactivated (row and queue retained)", session_id)
     return True
+
+
+def find_host_session(db: Session, user_id: int) -> Optional[KaraokeSession]:
+    """The host's running session, or None.
+
+    Expiry is filtered in SQL and the newest wins, so a stale row can't mask a
+    live session.
+    """
+    return (
+        db.query(KaraokeSession)
+        .filter(
+            KaraokeSession.host_user_id == user_id,
+            KaraokeSession.is_active.is_(True),
+            KaraokeSession.expires_at > utc_now(),
+        )
+        .order_by(KaraokeSession.created_at.desc())
+        .first()
+    )
 
 
 def find_session_member(

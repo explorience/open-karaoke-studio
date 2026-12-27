@@ -122,19 +122,26 @@ All of these are described in `.env.example`:
 
 - `DISCOGS_TOKEN`: artist images.
 - `ACOUSTID_API_KEY`: audio fingerprinting, which helps match songs to the right metadata.
-- YouTube cookies (`./secrets/yt-cookies.txt`): needed only for age-restricted videos. Use a
-  throwaway Google account.
+- `BRAVE_SEARCH_API_KEY`: looks for lyrics on the web when no lyrics source has them. Off without
+  a key.
 - `KARAOKE_SUBNET`, `KARAOKE_PROXY_IP`: the private Docker network, if the default clashes with
   another one (see [Client IPs](#client-ips)).
 - `CELERY_CPU_LIMIT`, `CELERY_MEMORY_LIMIT`: the worker's CPU and memory ceiling.
 - `VITE_DEMO_RECORDING_URL`, `VITE_DOCS_URL`: links for the entry page's **Watch the demo** button
   and the guided tour. Both are frontend build args, so rebuild the frontend image after changing
   them. See [Demo Accounts](/demo-accounts) for the live demo.
+- `VITE_PUBLIC_URL`: the site's public address, such as `https://karaoke.example.com`. Link
+  previews on LinkedIn, Slack and the like show the app's card image only when it's set, because
+  they need the image's full URL. Also a frontend build arg.
+
+Most age-restricted YouTube videos need a linked account. Link one in the app, under **Admin →
+YouTube account**. Use a spare Google account: YouTube can ban accounts used for downloading.
 
 ## Data and backups
 
 Songs and stems are stored in `./karaoke_library`. The database is in the `postgres_data`
 volume. Back up both. The library is useless without the database that indexes it.
+A linked YouTube account's sign-in is in the database too, so keep its backups private.
 
 ## Updating
 

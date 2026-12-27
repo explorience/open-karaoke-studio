@@ -17,6 +17,7 @@ from typing import List, Optional, Tuple
 
 from app.db.database import get_db_session
 from app.db.models import SessionPerformer
+from app.schemas.ws import PerformerPresence, PresenceUpdatedMessage
 
 from .connection_manager import SessionConnectionManager
 
@@ -68,7 +69,7 @@ def find_linked_devices(session_id: str) -> List[Tuple[int, str]]:
 
 async def build_performer_presence(
     manager: SessionConnectionManager, session_id: str
-) -> List[dict]:
+) -> List[PerformerPresence]:
     """Presence for every roster seat that has a phone linked to it.
 
     The roster comes from the database in a thread; whose phone is open comes
@@ -81,12 +82,12 @@ async def build_performer_presence(
     for performer_id, device_id in linked:
         presence = manager.get_device_presence(session_id, device_id)
         performers.append(
-            {
-                "performerId": performer_id,
-                "connected": presence.connected,
-                "visible": presence.visible,
-                "onControls": presence.on_controls,
-            }
+            PerformerPresence(
+                performerId=performer_id,
+                connected=presence.connected,
+                visible=presence.visible,
+                onControls=presence.on_controls,
+            )
         )
     return performers
 
@@ -105,5 +106,5 @@ async def broadcast_presence_update(
 
     await manager.broadcast_to_room(
         manager.get_session_room_name(session_id),
-        {"type": "presence_updated", "performers": performers},
+        PresenceUpdatedMessage(performers=performers),
     )

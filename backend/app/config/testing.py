@@ -11,10 +11,6 @@ class TestingConfig(BaseConfig):
     DEBUG = True
     TESTING = True
 
-    # Use in-memory database for testing
-    DATABASE_URL = "sqlite:///:memory:"
-    SQLALCHEMY_DATABASE_URI = DATABASE_URL
-
     @property
     def DEFAULT_CORS_ORIGINS(self) -> list[str]:
         """Default CORS origins for testing environment."""

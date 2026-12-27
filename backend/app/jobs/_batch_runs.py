@@ -19,6 +19,7 @@ returns. Resume queues the task again, and it carries on from the saved ids.
 A paused run stays paused across worker restarts.
 """
 
+import time
 from contextlib import contextmanager
 from typing import Any, Callable, Generator, Iterable, Iterator, Optional, TypeVar
 
@@ -144,6 +145,22 @@ class RunTracker:
     def start(self, total: int) -> None:
         """Begin a run that can only start over (it saves no ids to resume from)."""
         self._write(lambda repo: repo.start(self.run_id, total, task_id=self.task_id))
+
+    def each_when(
+        self, ids: Iterable[T], ready: Callable[[], bool], poll_seconds: float
+    ) -> Iterator[T]:
+        """`each`, waiting until `ready` before starting every id. A pause, a
+        stop or a worker shutdown ends the wait, with the id not started."""
+        for item in ids:
+            while not ready():
+                if worker_stopping():
+                    raise WorkerStopping()
+                if self._write(
+                    lambda repo: repo.still_waiting(self.run_id, task_id=self.task_id)
+                ):
+                    break  # Pausing: `each` settles it.
+                time.sleep(poll_seconds)
+            yield from self.each([item])
 
     def song_done(self, ok: bool = True) -> None:
         self._write(lambda repo: repo.advance(self.run_id, ok=ok, task_id=self.task_id))

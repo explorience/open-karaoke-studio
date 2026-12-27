@@ -236,3 +236,13 @@ def test_the_task_comes_back_later(raised, countdown):
         check_song_lyrics_shift(SONG_ID)
 
     retry.assert_called_once_with(countdown=countdown)
+
+
+def test_the_check_against_the_singing_comes_after(song, shift_check_queue):
+    with patch("app.jobs.lrc_offset_tasks._song_is_on_stage", return_value=True):
+        with pytest.raises(Retry):
+            check_song_lyrics_shift.apply(args=[SONG_ID], throw=True)
+    shift_check_queue.heard_check.assert_not_called()
+
+    check_song_lyrics_shift.apply(args=[SONG_ID], throw=True)
+    shift_check_queue.heard_check.assert_called_once_with(SONG_ID)

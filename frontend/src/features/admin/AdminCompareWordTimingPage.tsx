@@ -141,11 +141,11 @@ const TimingRow: React.FC<{
           <div
             key={i}
             title={`${word.word} ${clock(word.start)}–${clock(word.end)}${
-              word.score !== undefined ? `, score ${word.score.toFixed(2)}` : ""
+              word.score != null ? `, score ${word.score.toFixed(2)}` : ""
             }`}
             className={cn(
               "absolute inset-y-0.5 rounded-[2px] border-r border-background",
-              word.score !== undefined && word.score < 0.1
+              word.score != null && word.score < 0.1
                 ? "bg-warning/70"
                 : "bg-primary/70",
             )}

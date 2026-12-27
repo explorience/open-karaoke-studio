@@ -4,7 +4,8 @@
  * On a host's device the queue button used to credit the song to the host's own
  * display name, so every song added from the library landed under "admin". The
  * stage asks on its confirm screen; this asks the same question, with the same
- * RosterPicker, everywhere else a host device can queue from.
+ * RosterPicker, everywhere else a host device can queue from. A guest's phone
+ * uses it too, when someone borrowing the phone queues under their own name.
  */
 
 import React, { useState } from "react";
@@ -32,6 +33,12 @@ interface QueueSingerDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onQueue: (singerName: string) => void;
+  /**
+   * The phone's own guest, when someone borrowing it queues under their own
+   * name: left off the names, and the picker starts on nobody rather than on
+   * whoever's turn it is.
+   */
+  borrowedFrom?: string;
 }
 
 export const QueueSingerDialog: React.FC<QueueSingerDialogProps> = ({
@@ -39,13 +46,19 @@ export const QueueSingerDialog: React.FC<QueueSingerDialogProps> = ({
   isOpen,
   onClose,
   onQueue,
+  borrowedFrom,
 }) => {
   const displayCode = useSessionStore((state) => state.displayCode);
   const rosterQuery = useRoster(displayCode ?? undefined, {
     enabled: isOpen && Boolean(displayCode),
   });
   // Only for the turn, so the pick starts on whoever is up.
-  const queueQuery = useQueue(displayCode ?? undefined, { enabled: isOpen });
+  const queueQuery = useQueue(displayCode ?? undefined, {
+    enabled: isOpen && !borrowedFrom,
+  });
+  const roster = (rosterQuery.data ?? []).filter(
+    (performer) => performer.name !== borrowedFrom,
+  );
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -63,8 +76,9 @@ export const QueueSingerDialog: React.FC<QueueSingerDialogProps> = ({
             after that moves the default through useDefaultSinger. */}
         {isOpen && !rosterQuery.isLoading && !queueQuery.isLoading && (
           <SingerForm
-            roster={rosterQuery.data ?? []}
-            turn={queueQuery.data?.turn}
+            roster={roster}
+            turn={borrowedFrom ? undefined : queueQuery.data?.turn}
+            startOnNobody={Boolean(borrowedFrom)}
             onCancel={onClose}
             onSubmit={(name) => {
               onQueue(name);
@@ -81,10 +95,14 @@ export const QueueSingerDialog: React.FC<QueueSingerDialogProps> = ({
 const SingerForm: React.FC<{
   roster: SessionPerformer[];
   turn: SessionTurn | undefined;
+  startOnNobody: boolean;
   onCancel: () => void;
   onSubmit: (name: string) => void;
-}> = ({ roster, turn, onCancel, onSubmit }) => {
-  const [singer, setSinger] = useDefaultSinger(roster, turn);
+}> = ({ roster, turn, startOnNobody, onCancel, onSubmit }) => {
+  const [defaultSinger, setDefaultSinger] = useDefaultSinger(roster, turn);
+  const [ownPick, setOwnPick] = useState("");
+  const singer = startOnNobody ? ownPick : defaultSinger;
+  const setSinger = startOnNobody ? setOwnPick : setDefaultSinger;
   const [otherToggled, setShowOther] = useState<boolean | null>(null);
   const showOther = otherToggled ?? roster.length === 0;
   const trimmed = singer.trim();

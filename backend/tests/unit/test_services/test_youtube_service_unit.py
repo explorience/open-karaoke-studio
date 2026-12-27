@@ -679,6 +679,18 @@ class TestGetAudioPreviewUrl:
             mock_ydl.extract_info.return_value = {"url": stream_url}
             result = service.get_audio_preview_url("dQw4w9WgXcQ")
         assert result == stream_url
+        assert mock_ydl_cls.call_args.args[0]["format"].startswith(
+            "bestaudio[ext=webm]"
+        )
+
+    def test_prefers_m4a_when_asked(self, service):
+        from unittest.mock import patch
+
+        with patch("yt_dlp.YoutubeDL") as mock_ydl_cls:
+            mock_ydl = mock_ydl_cls.return_value.__enter__.return_value
+            mock_ydl.extract_info.return_value = {"url": "https://cdn/a.m4a"}
+            service.get_audio_preview_url("dQw4w9WgXcQ", prefer_m4a=True)
+        assert mock_ydl_cls.call_args.args[0]["format"].startswith("bestaudio[ext=m4a]")
 
     def test_raises_service_error_when_no_url(self, service):
         from unittest.mock import patch

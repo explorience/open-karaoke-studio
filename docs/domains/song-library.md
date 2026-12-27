@@ -459,7 +459,7 @@ suffix from most of them, so the description is the main sign). The `album_art_v
 (`batch_detect_album_art_videos`, "Album-art videos") fills it in for songs downloaded before, from
 the `original.info.json` yt-dlp saved beside the audio, asking YouTube again only when that file
 is missing. It stays null for songs without a video and for videos yt-dlp can't open
-(age-restricted ones without cookies).
+(most age-restricted ones, when no YouTube account is linked).
 
 ## Artist images
 
@@ -601,7 +601,7 @@ flowchart TB
     SC --> SA & SI & QSD & SMD
     PSC --> SA & SI & PSD
     SA --> PI & SPO
-    PSD --> SAP & LP
+    PSD --> SAP & LP & QSD
 
     SMD --> SMH & DT & LT & AT
     DT --> AM
@@ -615,6 +615,12 @@ Shared hooks: `useSongActions` (play, queue, delete; also used by the stage's
 `SongConfirmScreen`), `useSongDialogs` (which dialog is open), `useSongPreview` (hover/tap audio
 previews, also used by the stage wheel) and `useSongRecovery` (restart a song whose files are
 missing; also used by the admin Disk check).
+
+`PerformerSongDrawer` queues under the phone's guest. Its "Not Sam? Add it under your name"
+button opens `QueueSingerDialog` with `borrowedFrom` set to that guest, for someone browsing on
+a borrowed phone. The dialog then leaves the guest off the names and starts with nobody picked,
+not whoever's turn it is. The song goes in under the name picked. The phone's own guest doesn't
+change.
 
 The Details tab builds the artist string from `ArtistManager` as "Primary feat. A, B" and PATCHes
 it, so a hand edit goes back through the regex parser. Any featured guest with a comma in their
@@ -706,7 +712,7 @@ Failed songs, background jobs and the overview are the admin dashboard's own pag
 - **Deleting an artist likely fails on Postgres.** `songs.artist_id`, `albums.artist_id` and
   `song_artists.artist_id` reference `artists.id` with no `ondelete`, and
   `ArtistRepository.delete_with_cascade` leaves albums and shared songs pointing at the deleted
-  artist. The tests run on SQLite without foreign keys enforced, so they don't catch it.
+  artist.
 - **Deleting an artist deletes their songs.** `DELETE /api/artists/{id}` removes every song where
   they're the only credit, plus songs whose `artist_id` points at them with no other credit. This
   is intended ("remove this artist"), but there's no undo.

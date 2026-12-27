@@ -16,11 +16,11 @@ export const getSongDuration = (song: Song): number => {
  * duration is unknown.
  */
 export const getPreviewStartSeconds = (
-  durationSeconds: number | undefined,
+  durationSeconds: number | null | undefined,
   previewWindowSeconds: number,
 ): number => {
   if (
-    durationSeconds === undefined ||
+    durationSeconds == null ||
     !Number.isFinite(durationSeconds) ||
     durationSeconds <= 0
   ) {

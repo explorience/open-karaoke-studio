@@ -25,6 +25,7 @@ import {
   type TourSignals,
   type TourStep,
 } from "./tourSteps";
+import type { DemoQuotaResponse } from "@/types/api.gen";
 
 /** How often the busy rule is checked while the visitor waits. */
 const CLOCK_TICK_MS = 5000;
@@ -32,11 +33,6 @@ const CLOCK_TICK_MS = 5000;
 const QUOTA_POLL_MS = 15000;
 /** A slider moved at least this far counts as the visitor changing the mix. */
 const MIX_EPSILON = 0.02;
-
-interface DemoQuotaResponse {
-  session_remaining: number;
-  daily_remaining: number;
-}
 
 export interface TourReadings {
   signals: TourSignals;

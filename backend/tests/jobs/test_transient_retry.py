@@ -187,7 +187,7 @@ def test_permanent_failure_does_not_retry(song_and_job, pipeline):
         (ServiceError("Failed to download YouTube video: Video unavailable"), False),
         (
             ServiceError("Failed to download YouTube video: HTTP Error 403: Forbidden"),
-            False,
+            True,
         ),
         (RuntimeError("Audio separation failed"), False),
     ],

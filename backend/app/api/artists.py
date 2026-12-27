@@ -13,6 +13,14 @@ from app.db.models import User
 from app.db.models.song import DbSong
 from app.db.models.song_artist import DbSongArtist
 from app.repositories.artist_repository import ArtistRepository
+from app.schemas.artist import (
+    ArtistImageSearchResponse,
+    DeleteArtistResponse,
+    MergeArtistResponse,
+    SplitArtistCreditsResponse,
+    UpdateArtistResponse,
+)
+from app.schemas.common import SuccessResponse
 from app.schemas.song import SplitArtistCreditsRequest
 from app.services.artist_image_service import ArtistImageService
 from app.services.artist_parsing import ArtistCredit, credit_line
@@ -31,7 +39,7 @@ class SetArtistImageRequest(BaseModel):
     url: str
 
 
-@router.patch("/{artist_id}")
+@router.patch("/{artist_id}", response_model=UpdateArtistResponse)
 def update_artist(
     artist_id: int,
     body: UpdateArtistRequest,
@@ -47,7 +55,7 @@ def update_artist(
     return {"id": artist.id, "name": artist.name, "display_name": artist.display_name}
 
 
-@router.delete("/{artist_id}")
+@router.delete("/{artist_id}", response_model=DeleteArtistResponse)
 def delete_artist(
     artist_id: int,
     db: Session = Depends(get_db),
@@ -66,7 +74,7 @@ def delete_artist(
     return result
 
 
-@router.get("/{artist_id}/image")
+@router.get("/{artist_id}/image", response_class=FileResponse)
 async def get_artist_image(artist_id: int):
     """Fetch and cache artist image from Discogs, served from local disk."""
     service = ArtistImageService(FileService(), SessionLocal)
@@ -83,7 +91,7 @@ async def get_artist_image(artist_id: int):
     )
 
 
-@router.get("/{artist_id}/images/search")
+@router.get("/{artist_id}/images/search", response_model=ArtistImageSearchResponse)
 def search_artist_images(
     artist_id: int,
     q: str = Query(...),
@@ -100,7 +108,7 @@ def search_artist_images(
     return {"results": candidates}
 
 
-@router.post("/{artist_id}/image")
+@router.post("/{artist_id}/image", response_model=SuccessResponse)
 def set_artist_image(
     artist_id: int,
     body: SetArtistImageRequest,
@@ -121,7 +129,7 @@ def set_artist_image(
     return {"success": True}
 
 
-@router.post("/{artist_id}/split-credits")
+@router.post("/{artist_id}/split-credits", response_model=SplitArtistCreditsResponse)
 def split_artist_credits(
     artist_id: int,
     body: SplitArtistCreditsRequest,
@@ -179,7 +187,7 @@ def split_artist_credits(
     return {"updated": len(songs)}
 
 
-@router.post("/{artist_id}/merge-into/{target_id}")
+@router.post("/{artist_id}/merge-into/{target_id}", response_model=MergeArtistResponse)
 def merge_artist(
     artist_id: int,
     target_id: int,

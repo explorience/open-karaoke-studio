@@ -8,7 +8,7 @@ torchaudio>=2.2.0
 soundfile
 librosa
 # The fork below has updated torchaudio requirements to work with newer versions
-git+https://github.com/spencerfrost/demucs.git
+demucs @ git+https://github.com/spencerfrost/demucs.git@2a77a36fd67e9be03f54441a01ab15e3e323b2bc
 # Before 3.8, each line's first word always started at the line's own timestamp, and
 # transcription doesn't load with torchaudio 2.9+. Without a floor, pip can settle on those.
 whisperx>=3.8.6
