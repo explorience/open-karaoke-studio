@@ -11,7 +11,10 @@ from unittest.mock import patch
 import pytest
 
 from app.db.models import JobStatus
+from app.jobs.lane import run_task
+from app.jobs.lyrics_dispatch import alignment_run_state, enqueue_song_alignment
 from app.jobs.lyrics_tasks import _retime_from_asr, align_song_lyrics
+from app.jobs.task_queue import task_queue
 from app.services.lyrics_transcription import (
     TranscriptionFailedError,
     transcribe_lyrics_from_vocals,
@@ -57,6 +60,25 @@ def test_a_crash_is_not_an_answer_so_the_song_is_tried_again(song, fetch_song):
 
     _run(return_value=None)
     assert fetch_song(SONG_ID).word_timing_version is not None
+
+
+def test_someone_following_the_run_is_told_it_failed(song, fetch_song):
+    queued = enqueue_song_alignment(fetch_song(SONG_ID), include_remote=False)
+    task_id = queued["taskId"]
+    assert alignment_run_state(SONG_ID, task_id)["state"] == "queued"
+
+    with (
+        patch("app.jobs.lyrics_tasks._build_alignment_attempts", return_value=[]),
+        patch("app.jobs.lyrics_tasks._resolve_song_language", return_value="en"),
+        patch(TRANSCRIBE, side_effect=TranscriptionFailedError("broken")),
+    ):
+        run_task(task_queue.claim(("lyrics",)))
+
+    assert alignment_run_state(SONG_ID, task_id) == {
+        "state": "failed",
+        "outcome": "transcription_failed",
+        "taskId": task_id,
+    }
 
 
 def test_hearing_no_words_is_a_finished_job(song):

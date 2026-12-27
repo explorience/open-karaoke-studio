@@ -6,11 +6,10 @@ check_song_lyrics_heard runs it on one song whose lyrics were just stored.
 """
 
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
-
-from celery.utils.log import get_task_logger
 
 from app.services import lyrics_heard
 from app.services.lrc_offset_layer import lrc_md5
@@ -18,7 +17,6 @@ from app.services.lyrics_heard import Copy, How
 from app.services.processing_versions import LYRICS_HEARD_VERSION, WORD_TIMING_VERSION
 from app.utils.clock import utc_now
 
-from .celery_app import celery
 from .lrc_offset_tasks import (
     GPU_FULL_RETRIES,
     SHIFT_CHECK_MAX_RETRIES,
@@ -28,8 +26,9 @@ from .lrc_offset_tasks import (
     _retrying_full_gpu,
     _vocals,
 )
+from .task_queue import task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 # Who reports of another song's lyrics are from, on the reports page.
 REPORTER_NAME = "Lyrics check"
@@ -502,7 +501,7 @@ def check_lyrics_heard(
     return finish_without_a_better_copy(tried=[c.numbers for c in copies])
 
 
-@celery.task(
+@task_queue.task(
     bind=True, name="check_song_lyrics_heard", max_retries=SHIFT_CHECK_MAX_RETRIES
 )
 def check_song_lyrics_heard(self, song_id: str) -> dict:
@@ -541,5 +540,5 @@ def check_song_lyrics_heard(self, song_id: str) -> dict:
         outcome in {"made_way", "on_stage", "gpu_full"}
         and self.request.retries < self.max_retries
     ):
-        raise self.retry(countdown=countdown)
+        self.retry(countdown=countdown)
     return {"status": outcome, "song_id": song_id}

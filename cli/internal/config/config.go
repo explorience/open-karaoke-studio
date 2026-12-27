@@ -23,7 +23,7 @@ type Config struct {
 	HostIP        string     `yaml:"hostIP"`        // empty = auto-detect
 	BuildFrontend bool       `yaml:"buildFrontend"` // false = dev mode
 	Ports         PortConfig `yaml:"ports"`
-	AutoStart     []string   `yaml:"autoStart"`     // default: ["backend", "celery", "frontend"]
+	AutoStart     []string   `yaml:"autoStart"`     // default: ["backend", "worker", "frontend"]
 	LogBuffer     int        `yaml:"logBufferSize"` // default: 5000
 }
 
@@ -39,7 +39,7 @@ func DefaultConfig() *Config {
 			FrontendBuild: 5192,
 			Docs:          5194,
 		},
-		AutoStart: []string{"backend", "celery", "frontend"},
+		AutoStart: []string{"backend", "worker", "frontend"},
 		LogBuffer: 5000,
 	}
 }
@@ -64,6 +64,13 @@ func Load(path string) (*Config, error) {
 	cfg := DefaultConfig()
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("failed to parse config YAML: %w", err)
+	}
+
+	// Files written before the worker was renamed still call it "celery".
+	for i, name := range cfg.AutoStart {
+		if name == "celery" {
+			cfg.AutoStart[i] = "worker"
+		}
 	}
 
 	return cfg, nil

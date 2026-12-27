@@ -3,7 +3,7 @@ cover: fingerprinting, albums, duration, album-art videos and artist images, plu
 run tracking.
 
 Song and artist rows are real. Outside work is mocked: AcoustID, album lookups,
-Discogs, librosa, yt-dlp and Celery dispatch.
+Discogs, librosa, yt-dlp and queuing other tasks.
 """
 
 import json
@@ -48,7 +48,7 @@ class TestBatchFingerprintSongs:
 
     @pytest.fixture
     def send_task(self):
-        with patch("app.jobs.batch_tasks.celery.send_task") as send_task:
+        with patch("app.jobs.batch_tasks.task_queue.send_task") as send_task:
             yield send_task
 
     def test_fingerprints_the_best_stem_and_tallies_outcomes(

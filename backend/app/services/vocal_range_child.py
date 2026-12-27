@@ -2,7 +2,7 @@
 
 librosa's pyin runs numba-compiled loops that never release the GIL, so run in
 a worker thread it starves every other thread in the process for the minute or
-so a song takes: a Celery worker stops answering pings and picking up tasks,
+so a song takes: a worker lane stops picking up tasks,
 and the API stops serving requests. In a process of its own it can only take
 its own GIL. detect_vocal_range in audio.py starts this file by path, so the
 child imports librosa and numpy and nothing from the app.

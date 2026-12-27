@@ -193,8 +193,8 @@ func (p *Process) Stop() error {
 
 	p.log(fmt.Sprintf("Stopping %s...", p.Name), false)
 
-	// For Backend and Celery, attempt graceful shutdown first
-	if (p.Source == SourceBackend || p.Source == SourceCelery) && cmd.Process != nil {
+	// For Backend and Worker, attempt graceful shutdown first
+	if (p.Source == SourceBackend || p.Source == SourceWorker) && cmd.Process != nil {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		done := make(chan struct{})
 		go func() {

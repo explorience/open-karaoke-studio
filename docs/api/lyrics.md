@@ -167,7 +167,7 @@ POST /api/lyrics/songs/{song_id}/analyze/offset/apply
 
 ## Word-Level Alignment
 
-Alignment runs as a background Celery job and produces `wordSyncedLyrics` (word timings plus instrumental intervals).
+Alignment runs as a background job and produces `wordSyncedLyrics` (word timings plus instrumental intervals).
 
 ### Get Alignment
 
@@ -206,7 +206,7 @@ POST /api/lyrics/songs/{song_id}/align?language=en&source=plain
 ```json
 {
   "jobId": "lyrics-align-song-uuid",
-  "taskId": "celery-task-id",
+  "taskId": "task-uuid",
   "songId": "song-uuid",
   "status": "pending",
   "dispatched": true,

@@ -332,7 +332,7 @@ int-import-graph=
 known-standard-library=
 
 # Force import order to recognize a module as part of a third party library.
-known-third-party=flask,celery,sqlalchemy,pytest,requests,pydantic,yt_dlp,torch,torchaudio,numpy,eventlet
+known-third-party=flask,sqlalchemy,pytest,requests,pydantic,yt_dlp,torch,torchaudio,numpy,eventlet
 
 # Couples of modules and preferred modules, separated by a comma.
 preferred-modules=

@@ -15,19 +15,19 @@ flowchart LR
 
     subgraph Server
         API["FastAPI<br/><i>REST + two WebSockets</i>"]
-        Celery["Celery workers<br/><i>audio · enrichment · lyrics queues</i>"]
-        Redis[("Redis<br/><i>Celery broker</i>")]
-        DB[("PostgreSQL")]
+        Worker["Worker<br/><i>audio · lyrics · enrichment lanes</i>"]
+        DB[("PostgreSQL<br/><i>data and the task queue</i>")]
         Disk[("karaoke_library/<br/><i>stems, covers, thumbnails</i>")]
     end
 
     Ext(["YouTube · YouTube Music · Deezer<br/>AcoustID · MusicBrainz · Discogs<br/>LRCLIB and other lyrics sources"])
 
     TV & Phones <-->|"REST · /ws/session/{id} · /ws/jobs"| API
-    API --> DB
-    API -->|send_task| Redis --> Celery
-    Celery --> DB & Disk
-    Celery --> Ext
+    API -->|"reads, writes, queues tasks"| DB
+    DB -->|next task| Worker
+    Worker -->|progress, results| DB
+    Worker --> Disk
+    Worker --> Ext
     API --> Ext
     TV -->|stems| API
     API --> Disk
@@ -38,7 +38,8 @@ Three things shape everything else:
 1. **The TV makes all the sound.** The browser on the TV downloads a song's stems (instrumental,
    lead vocals, backing vocals) and mixes them with the Web Audio API. Every other screen is a
    remote control.
-2. **The API process and the Celery workers share no memory.** Workers write progress to the
+2. **The API process and the worker share no memory.** The API queues work in the `tasks` table. The
+   worker writes progress to the
    `jobs` table, and browsers learn about it by asking the API, which reads that table.
 3. **Everything that happens during a night belongs to one session**, and nothing about one
    session can reach another.
@@ -50,7 +51,7 @@ dead code.
 
 | Doc | Covers |
 |---|---|
-| [Ingestion & Processing Pipeline](domains/ingestion-pipeline.md) | YouTube search and download, source separation, the Celery queues, job progress |
+| [Ingestion & Processing Pipeline](domains/ingestion-pipeline.md) | YouTube search and download, source separation, the task queue and worker, job progress |
 | [Song & Library Metadata](domains/song-library.md) | Titles, artists and credits, albums and covers, AcoustID and MusicBrainz, browsing and search, the admin data-quality pages |
 | [Lyrics System](domains/lyrics-system.md) | Plain, synced and word-synced lyrics, alignment, reports and feedback, the lyrics display |
 | [Sessions, Queue & Realtime](domains/sessions-realtime.md) | Session lifecycle, joining, the roster and rotation, both WebSockets |
@@ -67,11 +68,11 @@ Reference pages sit beside them: the [API reference](api-reference.md), the
 |---|---|
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui, TanStack Query (server state), Zustand (client state), React Router |
 | Backend | FastAPI on Uvicorn, SQLAlchemy 2.0, Alembic, Pydantic, slowapi (rate limits) |
-| Background work | Celery with a Redis broker |
+| Background work | A `tasks` table in PostgreSQL and a small worker of our own (`backend/app/jobs/worker.py`) |
 | Database | PostgreSQL (`DATABASE_URL` is required; the backend tests run on a throwaway PostgreSQL database) |
 | Audio | yt-dlp, Demucs and Roformer models (audio-separator) for separation, ffmpeg `loudnorm` for loudness, librosa for vocal range |
 | Lyrics | WhisperX / faster-whisper for alignment and transcription |
-| Deployment | Docker Compose: `postgres`, `redis`, `api`, `celery`, and `frontend` (nginx serving the build and proxying `/api`) |
+| Deployment | Docker Compose: `postgres`, `api`, `worker`, and `frontend` (nginx serving the build and proxying `/api`) |
 
 ## Rules that cut across every slice
 
@@ -96,7 +97,7 @@ allowed. Details:
 and [Authentication](api/authentication.md).
 
 **Layers.** Backend: `api/` (routes) → `services/` (logic) → `repositories/` (queries) →
-`db/models/`. Celery tasks live in `jobs/` and call the same services. Frontend code is grouped
+`db/models/`. Background tasks live in `jobs/` and call the same services. Frontend code is grouped
 by feature under `features/`, with shared stores in `stores/` and API hooks in `hooks/api/`.
 
 ## Where the tables live
@@ -105,7 +106,7 @@ by feature under `features/`, with shared stores in `stores/` and API hooks in `
 |---|---|
 | `songs`, `artists`, `artist_aliases`, `song_artists`, `albums` | [Song & Library Metadata](domains/song-library.md#the-data-model) |
 | Lyrics columns on `songs`, `lyrics_reports`, `lyrics_feedback` | [Lyrics System](domains/lyrics-system.md) |
-| `jobs`, `batch_runs` | [Ingestion Pipeline](domains/ingestion-pipeline.md), [Admin API](api/admin.md) |
+| `jobs`, `batch_runs`, `tasks`, `worker_lanes` | [Ingestion Pipeline](domains/ingestion-pipeline.md), [Admin API](api/admin.md) |
 | `youtube_account` | [Ingestion Pipeline](domains/ingestion-pipeline.md#age-restricted-videos) |
 | `karaoke_sessions`, `session_devices`, `session_performers`, `karaoke_queue`, `session_playback_states` | [Sessions, Queue & Realtime](domains/sessions-realtime.md#the-data-model) |
 | `performance_history` | [Player, Stage & Performance](domains/player-stage.md#performance-history) |
@@ -113,11 +114,13 @@ by feature under `features/`, with shared stores in `stores/` and API hooks in `
 
 ## Design decisions
 
-- **Separation in Celery, not in the request.** Downloading and separating a song takes minutes
-  on a GPU. Celery keeps that work out of the API process, survives API restarts, and lets jobs be
-  cancelled and retried. The cost is a Redis broker and workers that don't hot-reload. Only one
-  separation runs at a time so two never share the GPU: in development the `audio` queue has its
-  own single-slot worker, and in Docker one single-slot worker takes all three queues.
+- **Separation in a worker, not in the request.** Downloading and separating a song takes minutes
+  on a GPU. The worker keeps that out of the API process, survives API restarts, and lets jobs be
+  cancelled and retried. Only one separation runs at a time, so two never share the GPU.
+- **The queue is a table.** The database already has to be up for anything to work, and at a few
+  tasks a minute it's a good queue too: there's no message broker to run, back up or lose messages
+  in, and a job's state is one `SELECT` away. Each lane is its own process, so a crash in GPU code
+  or a cancelled song takes down that lane and nothing else.
 - **Mixing in the browser.** The backend stores stems; the TV mixes them. Faders, the song-change
   fade and loudness normalization all happen in Web Audio with no round trip, so a fader moved on
   a phone is heard as soon as the TV gets the message.
@@ -126,7 +129,7 @@ by feature under `features/`, with shared stores in `stores/` and API hooks in `
   player's own state (play, pause, position, the mix) is the exception and travels over the
   session socket.
 - **Polling job progress.** Workers can't reach the API's sockets, so the browser asks for the
-  job list every 3 seconds while anything is processing. A Redis pub/sub channel would remove the
+  job list every 3 seconds while anything is processing. PostgreSQL `LISTEN/NOTIFY` could remove the
   poll; at this scale it hasn't been worth it.
 
 ## Scale limits

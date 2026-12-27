@@ -1,6 +1,6 @@
 # Open Karaoke Studio — codebase guide
 
-Self-hosted karaoke for small groups: download from YouTube, separate vocals with AI (Celery + Demucs/Roformer), sync lyrics and playback across phones/TV via WebSockets. Monorepo: **React frontend** + **FastAPI backend** + **PostgreSQL/SQLite** + **Redis/Celery**.
+Self-hosted karaoke for small groups: download from YouTube, separate vocals with AI (Demucs/Roformer), sync lyrics and playback across phones/TV via WebSockets. Monorepo: **React frontend** + **FastAPI backend** + **PostgreSQL** (data and the job queue) + a **background worker**.
 
 ---
 
@@ -27,13 +27,12 @@ flowchart TB
     API["app/api/* routers"]
     WSbe["app/ws/jobs + session_specific"]
     Svc["app/services/*"]
-    Jobs["app/jobs/* Celery tasks"]
+    Jobs["app/jobs/* background tasks"]
   end
 
   subgraph infra [Infrastructure]
-    DB[(PostgreSQL / SQLite)]
-    Redis[(Redis)]
-    Celery[Celery worker]
+    DB[(PostgreSQL)]
+    Worker[Background worker]
     Lib[karaoke_library/]
   end
 
@@ -41,8 +40,8 @@ flowchart TB
   fe -->|REST| API
   fe -->|WS| WSbe
   API --> Svc --> DB
-  API --> Jobs --> Celery --> Redis
-  Celery --> Svc --> Lib
+  API --> Jobs --> DB --> Worker
+  Worker --> Svc --> Lib
   WSbe --> Svc
 ```
 
@@ -55,8 +54,8 @@ flowchart TB
 | **Frontend bootstrap** | `frontend/src/main.tsx` | React root, TanStack Query provider |
 | **Frontend routing & shell** | `frontend/src/App.tsx` | Routes, `SessionProvider`, global job sync (`useJobsSync`) |
 | **Backend app** | `backend/app/main.py` | FastAPI app, CORS, routers, **two** WebSocket routes |
-| **Celery** | `backend/app/jobs/celery_app.py` + `backend/app/jobs/audio_tasks.py` (via `jobs.py` re-exports) | YouTube download, separation, enrichment |
-| **Dev orchestration** | `./setup.sh`, `./scripts/dev-tmux.sh` | One-time setup; API + Vite + Celery in tmux |
+| **Background worker** | `backend/app/jobs/worker.py` + `backend/app/jobs/task_queue.py` + `backend/app/jobs/audio_tasks.py` (via `jobs.py` re-exports) | YouTube download, separation, enrichment |
+| **Dev orchestration** | `./setup.sh`, `./scripts/dev-tmux.sh` | One-time setup; API + Vite + worker in tmux |
 | **API docs (runtime)** | `http://localhost:5123/docs` | OpenAPI from FastAPI |
 
 WebSocket registration in the backend (design constraint: **only these two**):
@@ -105,7 +104,7 @@ Frontend routes (session vs host vs admin):
 | **Business logic** | `services/` — `youtube_service.py`, `audio.py`, `lyrics_service.py` | Processing, lyrics fetch |
 | **AI separation** | `services/separation_engines/` (e.g. `three_track.py`, `demucs_standard.py`) | Engine behavior |
 | **Data** | `db/models/`, `repositories/`, `schemas/` | Schema, queries |
-| **Background work** | `jobs/audio_tasks.py`, `jobs/metadata_tasks.py`, … | Celery pipelines |
+| **Background work** | `jobs/audio_tasks.py`, `jobs/metadata_tasks.py`, … | Background pipelines |
 | **Config** | `app/config/` | Env, CORS, paths |
 
 Song files land under `karaoke_library/{song_id}/` (`original.mp3`, `vocals.mp3`, `instrumental.mp3`, optional `backing_vocals.mp3`).
@@ -126,7 +125,7 @@ Song files land under `karaoke_library/{song_id}/` (`original.mp3`, `vocals.mp3`
 
 ## User flows (mental model)
 
-1. **Library / add song** — REST creates `Song` + `Job` → Celery `process_youtube_job` → progress on `/ws/jobs`.
+1. **Library / add song** — REST creates `Song` + `Job` → `process_youtube_job` in the worker → progress on `/ws/jobs`.
 2. **Session** — Host creates session; performers join `/join` or QR; state keyed by `session_id` on `/ws/session/{id}`.
 3. **Queue** — Mutations via REST; authoritative updates broadcast on session WebSocket (`queue_updated`, etc.).
 4. **Performance** — Stage shows `KaraokePlayer`; phones use `/controls` for volume, lyrics size, seek — all mirrored via session WS + Zustand.
@@ -140,7 +139,7 @@ Song files land under `karaoke_library/{song_id}/` (`original.mp3`, `vocals.mp3`
 **Start here (in order):**
 
 1. **[README.md](README.md)** — product scope and stack.
-2. **[CLAUDE.md](CLAUDE.md)** — dev commands, conventions, gotchas (venv, Celery no hot-reload, no global session state).
+2. **[CLAUDE.md](CLAUDE.md)** — dev commands, conventions, gotchas (venv, no global session state).
 3. **[docs/architecture.md](docs/architecture.md)** — especially WebSocket architecture, processing pipeline, file layout.
 4. **[docs/features.md](docs/features.md)** — feature inventory if you’re touching UX.
 5. **[docs/tech-debt.md](docs/tech-debt.md)** — known landmines (e.g. job cancel not wired, `print()` in WS code, sparse frontend tests).
@@ -158,9 +157,9 @@ Song files land under `karaoke_library/{song_id}/` (`original.mp3`, `vocals.mp3`
 **Non-negotiables from project docs:**
 
 - Session state must be keyed by **`session_id`** — no global dicts for queue/playback/controls.
-- Backend: **`logging`**, not `print()` (especially Celery).
+- Backend: **`logging`**, not `print()` (especially in the worker).
 - Frontend: **`createLogger()`** from `@/lib/logger`, not `console.log`.
-- After **Celery task code** changes: worker must be restarted manually (does not hot-reload).
+- After **task code** changes the dev worker restarts itself, once the task it's on is done.
 - Backend Python: activate `backend/venv` before `pytest`, Alembic, etc.
 
 **Checks before PR:**
@@ -184,7 +183,7 @@ Root `package.json` also has `lint:backend` / `check:backend` (black, isort, fla
 If you tell me what you plan to change (e.g. queue, separation engine, lyrics), I can narrow this to a short file-by-file reading list for that area.
 
 
-Here are **larger** directions worth considering, ordered by impact vs. effort for a self-hosted party app (5–10 users). Several overlap with [docs/roadmap.md](docs/roadmap.md) and [docs/tech-debt.md](docs/tech-debt.md); some of that doc is **stale** (e.g. Celery cancel and WS `print()` appear fixed; frontend is no longer test-free).
+Here are **larger** directions worth considering, ordered by impact vs. effort for a self-hosted party app (5–10 users). Several overlap with [docs/roadmap.md](docs/roadmap.md) and [docs/tech-debt.md](docs/tech-debt.md); some of that doc is **stale** (e.g. job cancel and WS `print()` appear fixed; frontend is no longer test-free).
 
 ---
 
@@ -195,7 +194,7 @@ Here are **larger** directions worth considering, ordered by impact vs. effort f
 **Larger move (phased):**
 - **Phase A:** Publish a WebSocket message catalog (types, payloads, who sends what) in `docs/` — matches roadmap Phase 4.
 - **Phase B:** Split handlers by domain (player / queue / performance / connection).
-- **Phase C (only if you outgrow one server):** Persist hot session state in Redis or DB, or require sticky sessions.
+- **Phase C (only if you outgrow one server):** Persist hot session state in the DB, or require sticky sessions.
 
 | Upside | Downside |
 |--------|----------|
@@ -292,7 +291,7 @@ Here are **larger** directions worth considering, ordered by impact vs. effort f
 **Smaller “meta” project but high leverage:**
 - CI targets **`master`**; README/contributing say **`develop`** — pick one default branch story.
 - Refresh **`docs/tech-debt.md`** (remove fixed items; link to current code).
-- Add a short **“production deployment”** doc: Docker Compose vs tmux dev, Celery restart, `JWT_SECRET_KEY`, Postgres, library volume backups.
+- Add a short **“production deployment”** doc: Docker Compose vs tmux dev, worker restart, `JWT_SECRET_KEY`, Postgres, library volume backups.
 
 | Upside | Downside |
 |--------|----------|
@@ -312,7 +311,7 @@ For **maximum risk reduction** without rewriting the product:
 3. **Config/env cleanup** (4)  
 4. Then **songs router split + OpenAPI types** (3) when you’re adding API features anyway  
 
-Defer **Redis session state (1C)** until you actually run multiple API replicas.
+Defer **shared session state (1C)** until you actually run multiple API replicas.
 
 ---
 

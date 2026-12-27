@@ -157,7 +157,7 @@ def _timing_lrc(content):
 
 
 def _redo(**kwargs):
-    return redo_song_lyrics.run(SONG_ID, **kwargs)
+    return redo_song_lyrics(SONG_ID, **kwargs)
 
 
 def test_a_waiting_song_gets_the_new_lyrics(song, fetch_song, transcribe):
@@ -395,7 +395,7 @@ def test_an_older_transcript_is_only_for_people_to_switch_to(song):
 
 
 def test_one_redo_goes_ahead_of_library_work(song, fetch_song):
-    with patch.object(lyrics_dispatch.celery, "send_task") as send:
+    with patch.object(lyrics_dispatch.task_queue, "send_task") as send:
         assert lyrics_dispatch.enqueue_lyrics_redo(fetch_song(SONG_ID)) is True
         assert send.call_args.kwargs["queue"] == "lyrics"
         # Already waiting: not queued twice.

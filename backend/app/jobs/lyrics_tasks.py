@@ -1,13 +1,12 @@
-"""Lyrics-alignment Celery tasks."""
+"""Lyrics-alignment tasks."""
 
 import json
+import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, Optional, cast
-
-from celery.utils.log import get_task_logger
 
 from app.db.models import JobStatus
 from app.services.gpu_memory import (
@@ -33,15 +32,15 @@ from ._shared import (
     _update_lyrics_alignment_job,
     job_repository,
 )
-from .celery_app import celery
 from .lyrics_support import build_alignment_attempts_for_song, run_alignment_attempt
 from .metadata_tasks import queue_vocal_range_if_ready
+from .task_queue import task_queue
 
 if TYPE_CHECKING:
     from app.services.lyrics_offset import LrcOffsetSweep
     from app.services.lyrics_options import FoundOption
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 # An alignment is stored when its mean word score reaches this.
 MIN_ALIGNMENT_SCORE = 0.3
@@ -1185,7 +1184,7 @@ def _load_song_lyrics_state(song_id: str) -> dict[str, Any] | None:
         }
 
 
-@celery.task(name="refresh_song_lyrics_options")
+@task_queue.task(name="refresh_song_lyrics_options")
 def refresh_song_lyrics_options(song_id: str) -> dict:
     """Search the title-search sources again under the song's new title or artist.
 
@@ -1228,7 +1227,7 @@ def refresh_song_lyrics_options(song_id: str) -> dict:
     }
 
 
-@celery.task(name="prefetch_song_lyrics")
+@task_queue.task(name="prefetch_song_lyrics")
 def prefetch_song_lyrics(
     song_id: str,
     include_remote: bool = True,
@@ -1323,7 +1322,7 @@ def prefetch_song_lyrics(
 def _retry_when_gpu_frees_up(task, song_id: str, exc: BaseException) -> dict:
     """The GPU was full: park the job and retry later, or give up after the last wait.
 
-    Raises celery's Retry while retries remain. The song keeps whatever lyrics
+    Raises Retry while retries remain. The song keeps whatever lyrics
     it already has either way.
     """
     retries = task.request.retries
@@ -1361,10 +1360,10 @@ def _retry_when_gpu_frees_up(task, song_id: str, exc: BaseException) -> dict:
         progress=0,
         message=f"The server is busy — trying again in {max(1, delay // 60)} min",
     )
-    raise task.retry(countdown=delay, exc=exc)
+    task.retry(countdown=delay, exc=exc)
 
 
-@celery.task(
+@task_queue.task(
     bind=True, name="align_song_lyrics", max_retries=len(TRANSIENT_RETRY_DELAYS)
 )
 def align_song_lyrics(
@@ -1391,7 +1390,7 @@ def align_song_lyrics(
 
     if not alignment_is_still_wanted(song_id, self.request.id):
         # Taken off the queue (a paused or stopped library run), or replaced
-        # by a newer run for the song, and this worker missed the revoke.
+        # by a newer run for the song, just as it started.
         logger.info(
             "align_song_lyrics: skipping %s, task %s is no longer wanted",
             song_id,

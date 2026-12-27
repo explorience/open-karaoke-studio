@@ -5,9 +5,8 @@ too long to be one line (split_stored_long_lines, the "Long lyric lines" job).
 """
 
 import json
+import logging
 from typing import Any, Optional, cast
-
-from celery.utils.log import get_task_logger
 
 from app.services.gpu_memory import (
     free_cached_gpu_memory,
@@ -17,9 +16,9 @@ from app.services.gpu_memory import (
 from app.services.lyrics_timing import log_lyrics_event
 
 from ._shared import TRANSIENT_RETRY_DELAYS
-from .celery_app import celery
+from .task_queue import task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 def _set_fix_status(fix_id: Optional[int], status: str) -> None:
@@ -228,7 +227,7 @@ def _align_words(
     return "aligned"
 
 
-@celery.task(
+@task_queue.task(
     bind=True, name="align_lyrics_words", max_retries=len(TRANSIENT_RETRY_DELAYS)
 )
 def align_lyrics_words(
@@ -281,7 +280,7 @@ def align_lyrics_words(
         log_lyrics_event(
             song_id, "lyrics_line_gpu_full", attempt=retries + 1, retry_in_seconds=delay
         )
-        raise self.retry(countdown=delay, exc=exc)
+        self.retry(countdown=delay, exc=exc)
 
     if status == "superseded":
         _settle_superseded_fix(fix_id, song_id, fix_text)

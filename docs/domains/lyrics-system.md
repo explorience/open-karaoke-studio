@@ -19,9 +19,9 @@ flowchart TB
         SongsAPI["PATCH /api/songs/{id}<br/><i>the write path the UI uses</i>"]
     end
 
-    subgraph Worker["Celery"]
+    subgraph Worker["Worker"]
         Prefetch["prefetch_song_lyrics<br/><i>enrichment queue</i>"]
-        Align["align_song_lyrics<br/><i>lyrics worker, concurrency 1:<br/>lyrics queue, then lyrics_backfill</i>"]
+        Align["align_song_lyrics<br/><i>lyrics lane, one at a time:<br/>lyrics queue, then lyrics_backfill</i>"]
         Batch["batch_align_lyrics<br/><i>enrichment queue</i>"]
     end
 
@@ -574,7 +574,7 @@ lyrics, untimed.
 
 Nothing is pushed when a run ends and its job row is deleted, so a page that started one asks
 `GET /api/lyrics/songs/{id}/align/{task_id}`: `queued` or `working` from the job row, then `done`
-or `failed` from the result Celery keeps. If a newer run replaced it, the answer's `taskId` is the
+or `failed` from the result kept on its task. If a newer run replaced it, the answer's `taskId` is the
 one to ask about next. On the player's empty state,
 [useTranscribeLyrics.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/hooks/useTranscribeLyrics.ts)
 polls that: the button stays busy until the run ends, and the line under it says that it's
@@ -584,7 +584,7 @@ working, that no words were heard, or that it failed.
 
 An error the steps don't catch (an unreadable stem, say, which the offset sweep loads outside
 any `try`) fails the job row with "Lyrics timing failed" and the exception's type and message
-as its error, then lets the exception reach Celery. The row never sits at "aligning" for a task
+as its error, then lets the exception reach the worker. The row never sits at "aligning" for a task
 that has stopped. The song keeps the lyrics it had and its `word_timing_version` stays behind,
 so it's aligned again the next time it's queued to sing.
 
@@ -1197,7 +1197,7 @@ Model choices are constants at the top of `lyrics_transcription.py`: WhisperX wi
 `large-v3-turbo` and `small` (`small` alone without a GPU), or `qwen3` with the Qwen3 ASR and forced-aligner models. The device is picked
 automatically (CUDA when available). The benchmark and experiment scripts pass `provider`,
 `model_name` and `device` to try others. Hugging Face models cache in the standard
-`~/.cache/huggingface` (the `hf_cache` volume in the prod Celery container).
+`~/.cache/huggingface` (the `hf_cache` volume in the prod worker container).
 
 Tests: backend `tests/` has about 20 lyrics test files (`test_lyrics_*`, `test_batch_align_lyrics`,
 `test_syncedlyrics_service`). Frontend has `lrcParser.test.ts`, `activeLineTiming.test.ts` and

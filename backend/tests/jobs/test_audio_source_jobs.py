@@ -56,7 +56,7 @@ def _fake_separation(stems=("vocals.mp3", "instrumental.mp3", "backing_vocals.mp
 
 @pytest.fixture
 def pipeline():
-    """Mock what the task calls out to: YouTube, separation, the GPU, Celery."""
+    """Mock what the task calls out to: YouTube, separation, the GPU, the queue."""
     with (
         patch("librosa.get_duration", return_value=160.1),
         patch("app.services.youtube_service.YouTubeService") as youtube,

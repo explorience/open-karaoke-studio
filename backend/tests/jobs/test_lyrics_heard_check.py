@@ -8,12 +8,12 @@ import json
 from unittest.mock import patch
 
 import pytest
-from celery.exceptions import Retry
 
 from app.db.database import SessionLocal
 from app.db.models import DbSong, LyricsOption, LyricsReport
 from app.jobs.lrc_offset_tasks import SongOnStage
 from app.jobs.lyrics_heard_tasks import check_lyrics_heard, check_song_lyrics_heard
+from app.jobs.task_queue import Retry
 from app.services import lyrics_heard
 from app.services.file_service import FileService
 from app.services.lyrics_analysis import parse_lrc_lines
@@ -232,7 +232,7 @@ def test_waits_for_the_stage_without_listening_again(song, listening):
         with pytest.raises(SongOnStage):
             check_lyrics_heard(SONG_ID)
         with pytest.raises(Retry):
-            check_song_lyrics_heard.apply(args=[SONG_ID], throw=True)
+            check_song_lyrics_heard(SONG_ID)
     after = _read()
     assert after["lrc"] == LATE
     assert after["missing"]

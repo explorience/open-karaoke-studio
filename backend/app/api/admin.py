@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_db, require_admin
 from app.db.models import DbSong, User
 from app.jobs._batch_runs import queue_run_task
-from app.jobs.celery_app import celery
+from app.jobs.task_queue import LANES, task_queue
 from app.repositories.batch_run_repository import (
     ACTIVE_STATUSES,
     BatchRunRepository,
@@ -52,17 +52,6 @@ from app.services.batch_jobs import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
-
-# The queues celery_workers.sh starts a worker for. A queue no worker answers
-# for means its jobs sit waiting.
-EXPECTED_QUEUES = (
-    "audio",
-    "audio_backfill",
-    "enrichment",
-    "lyrics",
-    "lyrics_backfill",
-)
-WORKER_PING_TIMEOUT_SECONDS = 1.0
 
 
 @router.get("/overview", response_model=AdminOverviewResponse)
@@ -204,13 +193,10 @@ def cancel_run(
     repo.cancel(run)
     if waiting_on:
         cancel_queued_alignments(waiting_on, waiting_tasks)
-    if run.celery_task_id:
+    if run.task_id:
         # Drops it if it hasn't started. A started task notices the
         # cancelled row itself, so there's no need to kill the worker.
-        try:
-            celery.control.revoke(run.celery_task_id)
-        except Exception:
-            logger.warning("Couldn't revoke task %s", run.celery_task_id, exc_info=True)
+        task_queue.cancel(run.task_id)
     logger.info("Cancelled batch run %s (%s)", run.id, run.kind)
     return {"run": serialize_run(run)}
 
@@ -251,15 +237,10 @@ def pause_run(
     else:
         was_queued = run.status == "queued"
         repo.pause(run)
-        if was_queued and run.celery_task_id:
+        if was_queued and run.task_id:
             # Not started: drop it, and Resume queues a new one. One that
             # starts anyway sees the paused row and stops.
-            try:
-                celery.control.revoke(run.celery_task_id)
-            except Exception:
-                logger.warning(
-                    "Couldn't revoke task %s", run.celery_task_id, exc_info=True
-                )
+            task_queue.cancel(run.task_id)
     logger.info("Paused batch run %s (%s)", run.id, run.kind)
     return {"run": serialize_run(run)}
 
@@ -315,30 +296,19 @@ def resume_run(
 
 @router.get("/workers", response_model=WorkerStatusResponse)
 def worker_status(current_user: User = Depends(require_admin)):
-    """Which Celery workers answer, and which queues have nobody serving them.
-
-    Sync on purpose: the broadcast blocks for its whole timeout, so FastAPI
-    runs it in a thread instead of stalling the event loop.
-    """
-    try:
-        replies = (
-            celery.control.inspect(timeout=WORKER_PING_TIMEOUT_SECONDS).active_queues()
-            or {}
-        )
-    except Exception as e:
-        logger.warning("Couldn't reach Celery workers: %s", e)
-        return {"brokerReachable": False, "workers": [], "queues": []}
-
-    workers = sorted(replies)
-    queues = []
-    for queue in EXPECTED_QUEUES:
-        serving = [
-            worker
-            for worker, worker_queues in replies.items()
-            if any(q.get("name") == queue for q in worker_queues or [])
-        ]
-        queues.append({"queue": queue, "workers": sorted(serving)})
-    return {"brokerReachable": True, "workers": workers, "queues": queues}
+    """Which worker lanes are up, and which queues have nobody serving them."""
+    up = task_queue.lanes_up()
+    return {
+        "workers": [lane.name for lane in up],
+        "queues": [
+            {
+                "queue": queue,
+                "workers": [lane.name] if lane in up else [],
+            }
+            for lane in LANES
+            for queue in lane.queues
+        ],
+    }
 
 
 @router.get("/songs/failed", response_model=List[SongSummary])
