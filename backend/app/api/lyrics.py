@@ -23,7 +23,11 @@ from app.api.dependencies import (
 )
 from app.db.models import DbSong, KaraokeQueueItem, LyricsLineFix, User
 from app.exceptions import ServiceError
-from app.jobs.lyrics_dispatch import enqueue_song_alignment, realign_hand_picked_lyrics
+from app.jobs.lyrics_dispatch import (
+    alignment_run_state,
+    enqueue_song_alignment,
+    realign_hand_picked_lyrics,
+)
 from app.limiter import limiter
 from app.repositories.lyrics_feedback_repository import (
     LyricsFeedbackRepository,
@@ -483,6 +487,16 @@ def align_song_lyrics(
         source=source,
         language=language,
     )
+
+
+@router.get(
+    "/songs/{song_id}/align/{task_id}",
+    response_model=dict,
+    dependencies=[Depends(require_host_or_session_member)],
+)
+def get_alignment_run(song_id: str, task_id: str):
+    """How a run started by the align endpoints is going, or how it ended."""
+    return alignment_run_state(song_id, task_id)
 
 
 @router.post("/songs/{song_id}/align-db", response_model=dict, status_code=200)

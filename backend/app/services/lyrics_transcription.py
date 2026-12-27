@@ -39,6 +39,10 @@ class TranscribedLyricsResult(TypedDict):
     asr_model: str
 
 
+class TranscriptionFailedError(Exception):
+    """Transcription crashed, which says nothing about whether the song has words."""
+
+
 def _song_id_from_vocals_path(vocals_path: Path) -> str:
     return vocals_path.parent.name
 
@@ -402,7 +406,7 @@ def _transcribe_with_whisperx(
             "WhisperX ASR transcription failed for %s", vocals_path, exc_info=True
         )
         log_lyrics_event(song_id, "lyrics_asr_failed", provider="whisperx")
-        return None
+        raise TranscriptionFailedError(f"{type(exc).__name__}: {exc}") from exc
     finally:
         if activity_started:
             end_gpu_activity(f"lyrics-asr:whisperx:{transcription_language or 'auto'}")
@@ -488,12 +492,12 @@ def _transcribe_with_qwen3(
     try:
         import torch
         from qwen_asr import Qwen3ASRModel
-    except ImportError:
+    except ImportError as exc:
         logger.error("qwen-asr dependency is not installed; cannot run Qwen3 ASR")
         log_lyrics_event(
             song_id, "lyrics_asr_failed", provider="qwen3", reason="missing_dependency"
         )
-        return None
+        raise TranscriptionFailedError("qwen-asr is not installed") from exc
 
     qwen_language = _resolve_qwen_language(transcription_language)
     aligner_checkpoint = QWEN_FORCED_ALIGNER
@@ -555,7 +559,7 @@ def _transcribe_with_qwen3(
             "Qwen3 ASR transcription failed for %s", vocals_path, exc_info=True
         )
         log_lyrics_event(song_id, "lyrics_asr_failed", provider="qwen3")
-        return None
+        raise TranscriptionFailedError(f"{type(exc).__name__}: {exc}") from exc
     finally:
         if activity_started:
             end_gpu_activity(f"lyrics-asr:qwen3:{transcription_language or 'auto'}")
@@ -606,7 +610,11 @@ def transcribe_lyrics_from_vocals(
     batch_size: int = 16,
     provider: str | None = None,
 ) -> TranscribedLyricsResult | None:
-    """Transcribe vocals and format the result for lyrics storage."""
+    """Transcribe vocals and format the result for lyrics storage.
+
+    Returns None when no words were heard. Raises TranscriptionFailedError when
+    transcription itself broke.
+    """
     song_id = _song_id_from_vocals_path(vocals_path)
     resolved_provider = _resolve_asr_provider(provider)
     resolved_device = _resolve_alignment_device(device)

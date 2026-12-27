@@ -622,7 +622,10 @@ def _retime_from_asr(
         lyrics_text_lines,
         plan_retiming,
     )
-    from app.services.lyrics_transcription import transcribe_lyrics_from_vocals
+    from app.services.lyrics_transcription import (
+        TranscriptionFailedError,
+        transcribe_lyrics_from_vocals,
+    )
 
     _update_lyrics_alignment_job(
         song_id,
@@ -638,9 +641,13 @@ def _retime_from_asr(
         attempt_count=len(attempts),
     )
 
-    transcription = transcribe_lyrics_from_vocals(
-        vocals_path=vocals_path, language=language
-    )
+    try:
+        transcription = transcribe_lyrics_from_vocals(
+            vocals_path=vocals_path, language=language
+        )
+    except TranscriptionFailedError:
+        # Logged where it broke. The song keeps the lyrics it has, untimed.
+        transcription = None
     if not transcription:
         log_lyrics_event(song_id, "lyrics_retime_asr_unavailable", reason=reason)
         return None
@@ -1175,7 +1182,13 @@ def align_song_lyrics(
 
 
 # Outcomes where the run never timed the song's lyrics on screen.
-_NOT_LOOKED_AT = {"no_audio", "not_found", "invalid_source", "options_only"}
+_NOT_LOOKED_AT = {
+    "no_audio",
+    "not_found",
+    "invalid_source",
+    "options_only",
+    "transcription_failed",
+}
 
 
 def _save_word_timing_version(song_id: str, result: Mapping[str, Any]) -> None:
@@ -1770,16 +1783,32 @@ def _align_song_lyrics(
 
     if not attempts:
         logger.debug("align_song_lyrics: no lyrics available for song %s", song_id)
+        from app.services.lyrics_transcription import TranscriptionFailedError
+
         log_lyrics_event(song_id, "lyrics_no_candidates")
-        asr_result = _run_asr_fallback(
-            song_id, vocals_path, language, "no_candidates", rejected_keys, run_token
-        )
+        try:
+            asr_result = _run_asr_fallback(
+                song_id,
+                vocals_path,
+                language,
+                "no_candidates",
+                rejected_keys,
+                run_token,
+            )
+        except TranscriptionFailedError as exc:
+            _complete_lyrics_alignment_job(
+                song_id,
+                status=JobStatus.FAILED,
+                message="Transcribing the lyrics failed",
+                error=str(exc),
+            )
+            return {"status": "transcription_failed", "song_id": song_id}
         if asr_result:
             return asr_result
         _complete_lyrics_alignment_job(
             song_id,
             status=JobStatus.COMPLETED,
-            message="Lyrics alignment finished: no lyrics candidates found",
+            message="No lyrics found, and no words heard in the singing",
         )
         return {"status": "no_lyrics", "song_id": song_id}
 
