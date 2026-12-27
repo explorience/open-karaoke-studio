@@ -8,7 +8,9 @@ import time
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 
+from app.db.database import engine
 from app.db.models import DbJob, Job, JobStatus, JobStep, QueuedTask
 from app.jobs import worker
 from app.jobs.task_queue import LANES, task_queue
@@ -169,21 +171,56 @@ def test_a_lane_ends_with_its_supervisor(notes):
     assert _status(task_id) == "running"  # Until the next start settles it.
 
 
-def test_only_one_worker_at_a_time(monkeypatch):
-    class StillWaiting(Exception):
-        pass
+class TestOnlyWorker:
+    @pytest.fixture
+    def workers(self):
+        made = [worker.OnlyWorker(), worker.OnlyWorker()]
+        yield made
+        for one in made:
+            one.release()
 
-    def give_up(_seconds):
-        raise StillWaiting()
+    @staticmethod
+    def _drop_connection(only_worker):
+        """What a PostgreSQL restart does to the connection holding the lock."""
+        pid = only_worker._connection.execute(text("SELECT pg_backend_pid()")).scalar()
+        with engine.connect() as connection:
+            connection.execute(text(f"SELECT pg_terminate_backend({pid}, 5000)"))
 
-    monkeypatch.setattr(worker.time, "sleep", give_up)
-    lock = worker.wait_to_be_the_only_worker()
-    try:
-        with pytest.raises(StillWaiting):
-            worker.wait_to_be_the_only_worker()
-    finally:
-        lock.invalidate()
-        lock.close()
+    def test_a_second_one_waits_for_the_first(self, workers, monkeypatch):
+        first, second = workers
+        waits = []
+
+        def wait(seconds):
+            waits.append(seconds)
+            first.release()
+
+        monkeypatch.setattr(worker.time, "sleep", wait)
+        first.wait()
+        second.wait()
+
+        assert len(waits) == 1
+        assert second.still_is()
+
+    def test_takes_the_lock_back_after_losing_its_connection(self, workers):
+        first, second = workers
+        first.wait()
+        self._drop_connection(first)
+
+        assert first.still_is()
+        assert not second.still_is()
+
+    def test_stops_at_once_when_another_worker_took_over(self, workers):
+        first, second = workers
+        first.wait()
+        supervisor = worker.Supervisor(first)
+        supervisor.lanes = []
+        self._drop_connection(first)
+        second.wait()
+
+        supervisor.tick()
+
+        assert supervisor.stopping.is_set()
+        assert supervisor._kill_now.is_set()
 
 
 class TestRecoverTasks:

@@ -153,6 +153,14 @@ case $COMMAND in
             fi
         done
 
+        # This compose file runs app.jobs.worker and has no Redis. An image from
+        # before that worker would come up with nothing to process songs.
+        if ! docker run --rm --entrypoint test "$BACKEND_IMAGE:previous" -f app/jobs/worker.py; then
+            echo -e "${RED}❌ The previous version needs Redis and Celery, which this docker-compose.yml doesn't run${NC}"
+            echo "   To go back to it, check out the code from before the change and run: $0 update"
+            exit 1
+        fi
+
         echo -e "${BLUE}⏪ Rolling back to the version before the last update...${NC}"
         for image in "$BACKEND_IMAGE" "$FRONTEND_IMAGE"; do
             docker tag "$image:previous" "$image:latest"

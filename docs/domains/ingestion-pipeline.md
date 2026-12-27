@@ -215,6 +215,12 @@ names the task doing it.
 
 One worker runs per database, held by a PostgreSQL advisory lock. A second one waits for the first
 to stop, since it would otherwise take the first one's running tasks for interrupted.
+The lock goes with its connection, so the supervisor checks it every 5 seconds and takes it back if
+PostgreSQL restarted. If another worker got there first, this one kills its lanes and exits.
+
+A task whose process died is tried once more, then failed. In a lane that runs several, the tasks
+that were running together are retried one at a time, so the one that crashes doesn't fail the
+others.
 
 All of a lane's tasks are threads in one process, so a task that holds the GIL for long
 freezes the lane's other tasks. Vocal range detection is the one that does this:
@@ -357,7 +363,14 @@ loads no audio or GPU code, carry on. What happens next:
 API marks the task `cancel_requested`; within about half a second the supervisor kills the process
 with anything it started (ffmpeg, say), settles the task and its job, and starts the lane again.
 That's only for `audio` and `lyrics`, which run one task at a time: on `enrichment` two other tasks
-would die with it.
+would die with it. Until the task is settled its row stays `running`, even if it reached its end or
+asked for a retry, and the lane claims nothing, so the kill can't hit the next song.
+
+**Separating a playable song again** makes the new stems in `.new_stems` inside the song's folder
+and moves them over the old ones once they're all there ([`jobs/stems.py`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/stems.py)).
+Its lyrics are aligned after the move. Cancelling it leaves the song playable with the stems it had.
+A song counts as playable when its `engine_type` is set (cleared when its audio is replaced) and its
+vocals and instrumental exist.
 
 **A stop on purpose** (Ctrl-C, or `docker stop`) lets every running task finish. The supervisor
 tells each lane to stop, and a lane takes nothing new. A batch task is one task for the whole
@@ -763,8 +776,8 @@ still surfaces, because its row is kept with the error.
 - **Enrichment failures are invisible.** Every `send_task` is fire-and-forget with no result
   check; the pipeline reports `COMPLETED` whether or not artwork, fingerprinting, or lyrics
   alignment ever ran.
-- **Cancelled ≠ removed.** Cancelling leaves the song's files and its row, with `status = "error"`,
-  so the library keeps a dud entry. Failed rows are at least out of the way:
+- **Cancelled ≠ removed.** Cancelling a song that was never finished leaves its files and its row,
+  with `status = "error"`, so the library keeps a dud entry. Failed rows are at least out of the way:
   the songbook endpoints (`GET /api/songs`, `/search`, `/artists`, `/shows`, `/by-artist`,
   `/by-show`) filter them out via `in_songbook()`, adding the song again restarts the row, and
   admins see them in Library Audit.

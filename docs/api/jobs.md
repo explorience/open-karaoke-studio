@@ -187,7 +187,7 @@ POST /api/jobs/{job_id}/cancel
 }
 ```
 
-Cancelling marks the job as cancelled. A job still waiting comes off the queue; one that has started is stopped within a second or so, by killing the process running it. Jobs that are already `completed`, `failed`, or `cancelled` return `400 Bad Request`.
+Cancelling marks the job as cancelled. A job still waiting comes off the queue; one that has started is stopped within a second or so, by killing the process running it. A song that was already playable (a reprocess) stays playable with the stems it had; any other song is marked as failed. Jobs that are already `completed`, `failed`, or `cancelled` return `400 Bad Request`.
 
 **Note:** New processing jobs are created through the source-specific endpoints — [YouTube download](youtube.md) or [Reprocess Song](songs.md#reprocess-song) — not through the Jobs API itself.
 

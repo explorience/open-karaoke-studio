@@ -15,9 +15,11 @@ from app.jobs.task_queue import (
     current_request,
     task_queue,
 )
+from app.utils.cleanup_jobs import recover_tasks
 from app.utils.clock import utc_now
 
 LYRICS = ("lyrics", "lyrics_backfill")
+ENRICHMENT = ("enrichment",)
 
 
 @pytest.fixture
@@ -130,6 +132,58 @@ class TestCancel:
 
         task_queue.cancel(task_id, running=True)
         assert task_queue.outcome(task_id).status == "done"
+
+    @pytest.mark.parametrize("ending", ["finish", "requeue"])
+    def test_nothing_starts_until_a_cancelled_task_is_settled(self, ending):
+        """Else the kill would hit the next song, or a retry would bring the
+        cancelled one back."""
+        task_id = task_queue.send_task("t", queue="lyrics")
+        following = task_queue.send_task("t", queue="lyrics")
+        task_queue.claim(LYRICS)
+        task_queue.cancel(task_id, running=True)
+
+        if ending == "finish":
+            task_queue.finish(task_id)
+        else:
+            task_queue.requeue(task_id, countdown=0, retries=1)
+
+        assert task_queue.lanes_to_stop() == {"lyrics"}
+        assert task_queue.claim(LYRICS) is None
+
+        recover_tasks(LYRICS)
+        assert task_queue.outcome(task_id).status == "cancelled"
+        assert task_queue.lanes_to_stop() == set()
+        assert task_queue.claim(LYRICS).id == following
+
+
+class TestAfterACrash:
+    def test_one_crashing_task_doesnt_fail_the_ones_beside_it(self):
+        ids = [task_queue.send_task("t", queue="enrichment") for _ in range(3)]
+        culprit, *others = ids
+        for _ in ids:
+            task_queue.claim(ENRICHMENT)
+        recover_tasks(ENRICHMENT)
+
+        # Its second try, alone among the crashed ones.
+        assert task_queue.claim(ENRICHMENT).id == culprit
+        assert task_queue.claim(ENRICHMENT) is None
+        recover_tasks(ENRICHMENT)
+        assert task_queue.outcome(culprit).status == "failed"
+
+        for task_id in others:
+            assert task_queue.claim(ENRICHMENT).id == task_id
+            task_queue.finish(task_id)
+            assert task_queue.outcome(task_id).status == "done"
+
+    def test_tasks_that_never_crashed_dont_wait(self):
+        task_queue.send_task("t", queue="enrichment")
+        task_queue.claim(ENRICHMENT)
+        recover_tasks(ENRICHMENT)
+        crashed = task_queue.claim(ENRICHMENT)
+        fresh = task_queue.send_task("t", queue="enrichment")
+
+        assert crashed.crashes == 1
+        assert task_queue.claim(ENRICHMENT).id == fresh
 
 
 class TestRunTask:

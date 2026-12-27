@@ -66,6 +66,13 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse config YAML: %w", err)
 	}
 
+	// Files written before the worker was renamed still call it "celery".
+	for i, name := range cfg.AutoStart {
+		if name == "celery" {
+			cfg.AutoStart[i] = "worker"
+		}
+	}
+
 	return cfg, nil
 }
 

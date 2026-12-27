@@ -55,6 +55,7 @@ func main() {
 	for _, name := range cfg.AutoStart {
 		p := manager.Get(name)
 		if p == nil {
+			fmt.Fprintf(os.Stderr, "warning: autoStart names an unknown service: %s\n", name)
 			continue
 		}
 		if err := p.Start(); err != nil {

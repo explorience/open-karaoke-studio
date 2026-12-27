@@ -187,6 +187,9 @@ class TaskQueue:
     def __init__(self) -> None:
         # Filled as the task modules are imported; the API's stays part empty.
         self.tasks: dict[str, Task] = {}
+        # A lane's slots claim one at a time, so two of them can't each take a
+        # crashed task (see claim). Only one process claims from a lane.
+        self._claiming = threading.Lock()
 
     # --- Defining and queuing tasks ---
 
@@ -318,20 +321,35 @@ class TaskQueue:
 
         The row stays locked until it's marked running, and other claims skip
         locked rows, so no two take the same task.
+
+        Tasks that were running when their process died go one at a time. The
+        ones that were only running beside the culprit then finish, instead of
+        going down with it again.
+
+        Nothing is claimed while a running task is waiting to be stopped: the
+        supervisor is about to kill this process.
         """
         from app.db.database import get_db_session
         from app.db.models import QueuedTask
 
         now = utc_now()
-        with get_db_session() as session:
+        with self._claiming, get_db_session() as session:
+            running = (
+                session.query(QueuedTask.cancel_requested, QueuedTask.crashes)
+                .filter(QueuedTask.status == "running", QueuedTask.queue.in_(queues))
+                .all()
+            )
+            if any(cancel_requested for cancel_requested, _ in running):
+                return None
+            ready = session.query(QueuedTask).filter(
+                QueuedTask.status == "queued",
+                QueuedTask.queue.in_(queues),
+                QueuedTask.run_at <= now,
+            )
+            if any(crashes for _, crashes in running):
+                ready = ready.filter(QueuedTask.crashes == 0)
             row = (
-                session.query(QueuedTask)
-                .filter(
-                    QueuedTask.status == "queued",
-                    QueuedTask.queue.in_(queues),
-                    QueuedTask.run_at <= now,
-                )
-                .order_by(
+                ready.order_by(
                     case(
                         {queue: i for i, queue in enumerate(queues)},
                         value=QueuedTask.queue,
@@ -384,12 +402,21 @@ class TaskQueue:
 
     @staticmethod
     def _leave_running(task_id: str, **values: Any) -> None:
+        """Save how a running task ended.
+
+        One someone asked to stop stays as it is, even if it got to its end:
+        the supervisor settles it once it has killed the process. So the kill
+        always hits the task it was meant for, and a retry can't bring a
+        cancelled task back.
+        """
         from app.db.database import get_db_session
         from app.db.models import QueuedTask
 
         with get_db_session() as session:
             session.query(QueuedTask).filter(
-                QueuedTask.id == task_id, QueuedTask.status == "running"
+                QueuedTask.id == task_id,
+                QueuedTask.status == "running",
+                QueuedTask.cancel_requested.is_(False),
             ).update({**values}, synchronize_session=False)
             session.commit()
 

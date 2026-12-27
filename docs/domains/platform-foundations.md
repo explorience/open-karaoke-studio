@@ -498,7 +498,8 @@ flowchart LR
 
 `update` tags the backend and frontend images it replaces as `:previous`, both together, and only
 when the build changed one of them. `rollback` points `:latest` back at `:previous` and does the
-same swap, with no build.
+same swap, with no build. It refuses when the previous backend image has no `app.jobs.worker`,
+which is what `docker-compose.yml` runs.
 
 A rollback doesn't undo migrations. The older image starts on the newer schema:
 [`entrypoint.sh`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/entrypoint.sh)

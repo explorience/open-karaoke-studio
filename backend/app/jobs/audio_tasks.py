@@ -25,6 +25,13 @@ from ._shared import (
 from .exceptions import AudioProcessingError, is_transient_processing_error
 from .separation import run_separation_with_fallback
 from .song_steps import send_song_step
+from .stems import (
+    REPROCESS_DIR_NAME,
+    delete_unfinished_reprocess,
+    has_finished_stems,
+    missing_stems,
+    move_stems_into_place,
+)
 from .task_queue import new_task_id, task_queue
 
 logger = logging.getLogger(__name__)
@@ -60,6 +67,15 @@ def _schedule_transient_retry(task, job, job_repository, exc):
     job.status_message = f"{reason} — trying again in {max(1, delay // 60)} min"
     job_repository.update(job)
     task.retry(countdown=delay, exc=exc)
+
+
+def _song_is_playable(song_id: str) -> bool:
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        return song is not None and has_finished_stems(song)
 
 
 def _dispatch_vocals_ready_tasks(
@@ -191,17 +207,32 @@ def process_audio_job(self, job_id, engine_type="three_track"):
             vocals_dispatched = True
             _dispatch_vocals_ready_tasks(song_id, vocals_path, job.title, job.artist)
 
+        # A song that can already be sung keeps its stems until all the new
+        # ones are made, so cancelling leaves it as it was. Its lyrics wait
+        # for that too; a new song's start as soon as the vocals are there.
+        delete_unfinished_reprocess(song_id)
+        replacing = _song_is_playable(song_id)
+        stems_dir = song_dir / REPROCESS_DIR_NAME if replacing else song_dir
+        stems_dir.mkdir(parents=True, exist_ok=True)
+
         with track_gpu_memory("separation", song_id):
             success, final_engine_type = run_separation_with_fallback(
                 engine_type=engine_type,
                 input_path=filepath,
-                song_dir=song_dir,
+                song_dir=stems_dir,
                 status_callback=lambda msg: update_progress(20, msg),
                 stop_event=stop_event,
-                on_vocals_ready=on_vocals_ready,
+                on_vocals_ready=None if replacing else on_vocals_ready,
             )
         if not success:
             raise AudioProcessingError("Audio separation failed")
+        if replacing:
+            if missing := missing_stems(stems_dir):
+                raise AudioProcessingError(
+                    f"Audio separation left no {', '.join(missing)}"
+                )
+            move_stems_into_place(stems_dir, song_dir)
+            delete_unfinished_reprocess(song_id)
 
         # Only three_track engines report the vocal stems early; the rest finish first.
         if not vocals_dispatched:

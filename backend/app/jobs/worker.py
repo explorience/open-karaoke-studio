@@ -25,9 +25,12 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from .task_queue import LANES, Lane, task_queue
+
+if TYPE_CHECKING:
+    from sqlalchemy import Connection
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +116,8 @@ class LaneProcess:
 
 
 class Supervisor:
-    def __init__(self) -> None:
+    def __init__(self, only_worker: Optional["OnlyWorker"] = None) -> None:
+        self.only_worker = only_worker
         self.lanes = [LaneProcess(lane) for lane in LANES]
         self.stopping = threading.Event()
         self._kill_now = threading.Event()
@@ -153,11 +157,22 @@ class Supervisor:
         now = time.monotonic()
         if now >= self._next_report:
             self._next_report = now + REPORT_EVERY_SECONDS
+            self._try("check this is the only worker", self._check_only_worker)
             up = [lane.lane.name for lane in self.lanes if lane.is_up]
             self._try("report the lanes", lambda: task_queue.report_lanes(up))
         if now >= self._next_delete:
             self._next_delete = now + DELETE_OLD_EVERY_SECONDS
             self._try("delete old tasks", task_queue.delete_old)
+
+    def _check_only_worker(self) -> None:
+        if self.only_worker is None or self.only_worker.still_is():
+            return
+        logger.error(
+            "Another worker took over this database while the connection was "
+            "down; stopping this one now"
+        )
+        self._kill_now.set()
+        self.stopping.set()
 
     def _stop_cancelled(self) -> None:
         to_stop = self._try("look for cancelled tasks", task_queue.lanes_to_stop)
@@ -203,26 +218,67 @@ class Supervisor:
             self._reload.set()
 
 
-def wait_to_be_the_only_worker():
-    """Hold a lock for as long as this process lives, waiting for any other
-    worker on this database to let go of it. A second one would take the first
-    one's running tasks for interrupted. Returns the connection holding it.
+class OnlyWorker:
+    """Keeps a second worker off this database, by holding a PostgreSQL lock.
+
+    A second one would take the first one's running tasks for interrupted. The
+    lock belongs to one connection and goes with it, when PostgreSQL restarts
+    for example, so the supervisor keeps checking it still has it.
     """
-    from sqlalchemy import text
 
-    from app.db.database import engine
+    def __init__(self) -> None:
+        self._connection: Optional["Connection"] = None
 
-    if engine.dialect.name != "postgresql":
-        return None
-    connection = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
-    query = text("SELECT pg_try_advisory_lock(:key)")
-    told = False
-    while not connection.execute(query, {"key": ONE_WORKER_LOCK}).scalar():
-        if not told:
-            logger.warning("Another worker is using this database; waiting for it")
-            told = True
-        time.sleep(2)
-    return connection
+    def wait(self) -> None:
+        """Take the lock, waiting for any other worker to let go of it."""
+        told = False
+        while not self._take():
+            if not told:
+                logger.warning("Another worker is using this database; waiting for it")
+                told = True
+            time.sleep(2)
+
+    def still_is(self) -> bool:
+        """Whether no other worker has the lock, taking it back if it was lost.
+        Raises while the database can't be reached."""
+        from sqlalchemy import text
+
+        if self._connection is not None:
+            try:
+                self._connection.execute(text("SELECT 1"))
+                return True
+            except Exception:
+                logger.warning("Lost the worker's lock; taking it again")
+                self.release()
+        return self._take()
+
+    def release(self) -> None:
+        if self._connection is not None:
+            # Really closed: back in the pool it would keep the lock.
+            self._connection.invalidate()
+            self._connection.close()
+            self._connection = None
+
+    def _take(self) -> bool:
+        from sqlalchemy import text
+
+        from app.db.database import engine
+
+        if engine.dialect.name != "postgresql":
+            return True
+        connection = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        try:
+            taken = connection.execute(
+                text("SELECT pg_try_advisory_lock(:key)"), {"key": ONE_WORKER_LOCK}
+            ).scalar()
+        except Exception:
+            connection.close()
+            raise
+        if taken:
+            self._connection = connection
+        else:
+            connection.close()
+        return bool(taken)
 
 
 def main() -> None:
@@ -238,15 +294,15 @@ def main() -> None:
     setup_logging(get_config())
     send_worker_logs_to_worker_file()
 
-    lock = wait_to_be_the_only_worker()
-    supervisor = Supervisor()
+    only_worker = OnlyWorker()
+    only_worker.wait()
+    supervisor = Supervisor(only_worker)
     if options.reload:
         threading.Thread(target=supervisor.reload_on_change, daemon=True).start()
     try:
         supervisor.run()
     finally:
-        if lock is not None:
-            lock.close()
+        only_worker.release()
 
 
 if __name__ == "__main__":

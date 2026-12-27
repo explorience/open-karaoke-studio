@@ -19,6 +19,7 @@ from typing import Any, Iterable, Optional
 from sqlalchemy.orm import Session
 
 from app.db.models import DbJob, JobStatus, JobStep, QueuedTask
+from app.jobs.stems import delete_unfinished_reprocess, has_finished_stems
 from app.jobs.task_queue import LIVE_STATUSES
 from app.repositories.job_repository import JobRepository
 from app.repositories.song_repository import SongRepository
@@ -71,6 +72,8 @@ def recover_tasks(queues: Iterable[str]) -> int:
                 task.finished_at = now
                 if job is not None:
                     settle_cancelled_job(session, job)
+                    if job.song_id:
+                        delete_unfinished_reprocess(job.song_id)
             elif "run_id" in task.kwargs or task.crashes >= MAX_CRASH_RETRIES:
                 task.status = "failed"
                 task.error = INTERRUPTED_ERROR
@@ -96,16 +99,23 @@ def recover_tasks(queues: Iterable[str]) -> int:
 def settle_cancelled_job(session: Session, job: Any) -> None:
     """Mark a job cancelled, and its song too if that leaves it unfinished.
 
-    A cancelled alignment only loses the word timings. The song's files stay:
-    it may have been a finished song being separated again. The caller commits.
+    A cancelled alignment only loses the word timings. A finished song that was
+    being separated again still has its old stems, and stays playable. The
+    caller commits.
     """
     job.status = JobStatus.CANCELLED.value
     job.error = CANCELLED_ERROR
     job.completed_at = utc_now()
-    if job.song_id and job.step != JobStep.ALIGN.value:
-        SongRepository(session).update(
-            job.song_id, status="error", error_message=CANCELLED_SONG_MESSAGE
-        )
+    if not job.song_id or job.step == JobStep.ALIGN.value:
+        return
+    songs = SongRepository(session)
+    song = songs.fetch(job.song_id)
+    if song is None:
+        return
+    if has_finished_stems(song):
+        songs.update(job.song_id, status="processed", error_message=None)
+    else:
+        songs.update(job.song_id, status="error", error_message=CANCELLED_SONG_MESSAGE)
 
 
 def _has_a_task(job, live_tasks: list[QueuedTask]) -> bool:
