@@ -8,12 +8,14 @@ import {
   Fingerprint,
   Gauge,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
   MessageSquareHeart,
   MessageSquareWarning,
   TextCursorInput,
   Music2,
+  RadioTower,
   ShieldAlert,
   ShieldCheck,
   TriangleAlert,
@@ -27,7 +29,7 @@ import { AccountMenu } from "@/features/session";
 import { useLyricsFeedback } from "@/hooks/api/useLyricsFeedback";
 import { useLyricsReports } from "@/hooks/api/useLyricsReports";
 import { useLostLineFixes } from "@/hooks/api/useLyricsLineFixes";
-import { useBatchJobs } from "./hooks/useBatchJobs";
+import { useRecentRuns } from "./hooks/useBatchJobs";
 import {
   countAuditIssues,
   useDuplicatesScan,
@@ -35,6 +37,7 @@ import {
   useLibraryAudit,
   useMetadataAudit,
   useSongsByFingerprintStatus,
+  useYouTubeAccount,
 } from "./hooks/useAdminQueries";
 
 interface AdminSection {
@@ -97,10 +100,16 @@ function useDiskCount() {
   return summary && countAuditIssues(summary);
 }
 
+/** 1 when the linked YouTube account has stopped working. */
+function useYouTubeAccountCount() {
+  const status = useYouTubeAccount().data?.account?.status;
+  return status === "signed_out" || status === "age_unverified" ? 1 : undefined;
+}
+
 /** Runs queued or going; nothing while the jobs are idle. */
 function useActiveJobCount() {
-  const jobs = useBatchJobs().data?.jobs;
-  const active = jobs?.filter((job) => job.activeRun).length;
+  const runs = useRecentRuns().data?.runs;
+  const active = runs?.filter((run) => !run.finishedAt).length;
   return active ? active : undefined;
 }
 
@@ -112,6 +121,12 @@ const ADMIN_SECTION_GROUPS: AdminSectionGroup[] = [
         path: "",
         label: "Overview",
         icon: LayoutDashboard,
+        useCount: useNoCount,
+      },
+      {
+        path: "live",
+        label: "Live",
+        icon: RadioTower,
         useCount: useNoCount,
       },
     ],
@@ -183,6 +198,12 @@ const ADMIN_SECTION_GROUPS: AdminSectionGroup[] = [
         label: "Upload a song",
         icon: Upload,
         useCount: useNoCount,
+      },
+      {
+        path: "youtube-account",
+        label: "YouTube account",
+        icon: KeyRound,
+        useCount: useYouTubeAccountCount,
       },
       {
         path: "compare",

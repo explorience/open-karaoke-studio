@@ -1,7 +1,7 @@
 """Lyrics-alignment Celery tasks."""
 
 import json
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
@@ -15,7 +15,7 @@ from app.services.gpu_memory import (
     is_cuda_out_of_memory,
     track_gpu_memory,
 )
-from app.services.lyrics_analysis import analyze_lyrics
+from app.services.lyrics_analysis import analyze_lyrics, parse_lrc_lines
 from app.services.lyrics_line_fixes import apply_fixes_to_attempts
 from app.services.lyrics_line_split import split_long_lines
 from app.services.lyrics_origin import (
@@ -39,6 +39,7 @@ from .metadata_tasks import queue_vocal_range_if_ready
 
 if TYPE_CHECKING:
     from app.services.lyrics_offset import LrcOffsetSweep
+    from app.services.lyrics_options import FoundOption
 
 logger = get_task_logger(__name__)
 
@@ -123,7 +124,9 @@ def _attempts_from_options(song_id: str, *, search: bool = True) -> list[dict]:
             return []
         options = options_service.merge_found(session, song, found)
         session.commit()
-        return options_service.attempts_from_options(options)
+        return options_service.attempts_from_options(
+            options, shown_id=song.lyrics_option_id
+        )
 
 
 def _format_synced_attempts(attempts: list[dict]) -> list[dict]:
@@ -193,9 +196,31 @@ def _fit_words_to_lyrics(
         )
     return {
         **alignment,
-        "words": words,
+        "words": _with_guesses_marked(song_id, words, content=content, source=source),
         "instrumental_intervals": _build_instrumental_intervals(words),
     }
+
+
+def _with_guesses_marked(
+    song_id: str, words: Sequence[Mapping[str, Any]], *, content: str, source: str
+) -> list[dict[str, Any]]:
+    """Give every word of a line the AI guessed `guess: True`; the TV shows it differently."""
+    from app.db.database import get_db_session
+    from app.services.lyrics_option_service import guessed_lines
+
+    with get_db_session() as session:
+        guesses = guessed_lines(session, song_id, source)
+    if not guesses:
+        return [dict(word) for word in words]
+    guessed = {
+        index
+        for index, line in enumerate(parse_lrc_lines(content))
+        if line["text"].strip() in guesses
+    }
+    return [
+        {**word, "guess": True} if word["line_index"] in guessed else dict(word)
+        for word in words
+    ]
 
 
 class LyricsChangedDuringRun(Exception):
@@ -252,7 +277,6 @@ def _persist_initial_lyrics_candidate(
         return (False, False)
 
     from app.db.database import get_db_session
-    from app.repositories.song_repository import SongRepository
 
     persisted_plain_lyrics = False
     persisted_synced_lyrics = False
@@ -349,11 +373,30 @@ def _apply_offset_correction(
     beats the LRC as-is, stores the shifted LRC together with its word timings.
     Returns the sweep and final alignment on success, None when the LRC should
     be left alone.
+
+    The sweep can take minutes on a long song, so it stops when the song's
+    lyrics change (LyricsChangedDuringRun) or another song is waiting for its
+    lyrics (SweepInterrupted).
     """
-    from app.services.lyrics_offset import sweep_lrc_offset
+    from app.services.lyrics_offset import SweepInterrupted, sweep_lrc_offset
+
+    from .lyrics_dispatch import someone_is_waiting_for_lyrics
+
+    def lyrics_changed() -> bool:
+        return run_token is not None and _lyrics_changed_since(song_id, run_token)
 
     sweep_started_at = perf_counter()
-    sweep = sweep_lrc_offset(attempt["content"], vocals_path, language=language)
+    try:
+        sweep = sweep_lrc_offset(
+            attempt["content"],
+            vocals_path,
+            language=language,
+            should_stop=lambda: lyrics_changed() or someone_is_waiting_for_lyrics(),
+        )
+    except SweepInterrupted:
+        if lyrics_changed():
+            raise LyricsChangedDuringRun(song_id) from None
+        raise
     if sweep is None:
         log_lyrics_event(
             song_id, "lyrics_offset_sweep_failed", source=attempt["source"]
@@ -531,7 +574,6 @@ def _persist_asr_fallback(
     run_token: tuple | None = None,
 ) -> bool:
     from app.db.database import get_db_session
-    from app.repositories.song_repository import SongRepository
 
     formatted_synced_lyrics = _format_synced_lyrics_for_storage(
         transcription["synced_lyrics"]
@@ -605,6 +647,7 @@ def _retime_from_asr(
     language: str,
     reason: str,
     run_token: tuple | None = None,
+    transcription: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Time a lyrics candidate's own text from an ASR transcript of the vocals.
 
@@ -613,10 +656,9 @@ def _retime_from_asr(
     the stored words are always the candidate's. Candidates are tried best
     match first. Returns the stored result, or None when ASR is unavailable or
     no candidate matches the singing well enough, leaving the lyrics untimed.
+    A caller that already has the transcript passes it as `transcription`.
     """
-    from app.db.database import get_db_session
-    from app.repositories.song_repository import SongRepository
-    from app.services.lyrics_alignment import align_line_chunks, align_lyrics_to_vocals
+    from app.services.lyrics_alignment import align_line_chunks
     from app.services.lyrics_retiming import (
         lrc_from_aligned_lines,
         lyrics_text_lines,
@@ -638,7 +680,7 @@ def _retime_from_asr(
         attempt_count=len(attempts),
     )
 
-    transcription = transcribe_lyrics_from_vocals(
+    transcription = transcription or transcribe_lyrics_from_vocals(
         vocals_path=vocals_path, language=language
     )
     if not transcription:
@@ -679,57 +721,88 @@ def _retime_from_asr(
                 song_id, "lyrics_retime_chunks_failed", source=attempt["source"]
             )
             continue
-        lrc = _format_synced_lyrics_for_storage(retimed_lrc)
-        result = align_lyrics_to_vocals(
-            lrc, vocals_path, language=language, alignment_mode="retimed"
+        retimed = _store_retimed_lrc(
+            song_id,
+            attempt,
+            retimed_lrc,
+            vocals_path=vocals_path,
+            language=language,
+            run_token=run_token,
+            asr_source=asr_source,
+            match_ratio=plan["match_ratio"],
+            attempt_index=attempt_index,
         )
-        if not result or result["mean_score"] < MIN_ALIGNMENT_SCORE:
-            log_lyrics_event(
-                song_id,
-                "lyrics_retime_rejected",
-                source=attempt["source"],
-                mean_score=result["mean_score"] if result else None,
-            )
-            continue
-        fitted = _fit_words_to_lyrics(
-            song_id, result, content=lrc, source=attempt["source"]
-        )
-        if fitted is None:
-            continue
-
-        with get_db_session() as session:
-            song = _fetch_song_for_write(session, song_id, run_token)
-            if not song:
-                return None
-            if attempt["source_type"] == "plain":
-                song.plain_lyrics = attempt["content"]
-            song.synced_lyrics, payload = _with_long_lines_split(
-                lrc,
-                _build_word_sync_payload(
-                    fitted,
-                    source_type="synced",
-                    source=attempt["source"],
-                    attempt_index=attempt_index,
-                    retimed_from=attempt["source_type"],
-                    retimed_by=asr_source,
-                    retime_match_ratio=plan["match_ratio"],
-                ),
-            )
-            song.word_synced_lyrics = json.dumps(payload)
-            mark_lyrics_from_source(song, attempt["source"])
-            session.commit()
-
-        return {
-            "attempt": attempt,
-            "plan": plan,
-            "result": fitted,
-            "asr_source": asr_source,
-        }
+        if retimed:
+            return retimed
 
     log_lyrics_event(
         song_id, "lyrics_retime_no_fit", reason=reason, matched_candidates=len(matches)
     )
     return None
+
+
+def _store_retimed_lrc(
+    song_id: str,
+    attempt: dict[str, Any],
+    retimed_lrc: str,
+    *,
+    vocals_path: Path,
+    language: str,
+    run_token: tuple | None,
+    asr_source: str,
+    match_ratio: float,
+    attempt_index: int = 1,
+) -> dict[str, Any] | None:
+    """Store a candidate whose line times came from the recording, if it lines up."""
+    from app.db.database import get_db_session
+    from app.services.lyrics_alignment import align_lyrics_to_vocals
+
+    lrc = _format_synced_lyrics_for_storage(retimed_lrc)
+    result = align_lyrics_to_vocals(
+        lrc, vocals_path, language=language, alignment_mode="retimed"
+    )
+    if not result or result["mean_score"] < MIN_ALIGNMENT_SCORE:
+        log_lyrics_event(
+            song_id,
+            "lyrics_retime_rejected",
+            source=attempt["source"],
+            mean_score=result["mean_score"] if result else None,
+        )
+        return None
+    fitted = _fit_words_to_lyrics(
+        song_id, result, content=lrc, source=attempt["source"]
+    )
+    if fitted is None:
+        return None
+
+    with get_db_session() as session:
+        song = _fetch_song_for_write(session, song_id, run_token)
+        if not song:
+            return None
+        if attempt["source_type"] == "plain":
+            song.plain_lyrics = attempt["content"]
+        song.synced_lyrics, payload = _with_long_lines_split(
+            lrc,
+            _build_word_sync_payload(
+                fitted,
+                source_type="synced",
+                source=attempt["source"],
+                attempt_index=attempt_index,
+                retimed_from=attempt["source_type"],
+                retimed_by=asr_source,
+                retime_match_ratio=match_ratio,
+            ),
+        )
+        song.word_synced_lyrics = json.dumps(payload)
+        mark_lyrics_from_source(song, attempt["source"])
+        session.commit()
+
+    return {
+        "attempt": attempt,
+        "match_ratio": match_ratio,
+        "result": fitted,
+        "asr_source": asr_source,
+    }
 
 
 def _is_transcript_attempt(attempt: Mapping[str, Any]) -> bool:
@@ -754,7 +827,7 @@ def _complete_retimed(
         source=attempt["source"],
         source_type=attempt["source_type"],
         retimed_by=retimed["asr_source"],
-        match_ratio=retimed["plan"]["match_ratio"],
+        match_ratio=retimed["match_ratio"],
         mean_score=retimed["result"]["mean_score"],
         total_elapsed_ms=round((perf_counter() - task_started_at) * 1000, 1),
         queue_wait_ms=queue_wait_ms,
@@ -783,10 +856,13 @@ def _run_asr_fallback(
     fallback_reason: str,
     rejected_keys: Collection[str] = (),
     run_token: tuple | None = None,
+    find_real_lyrics: Callable[[Mapping[str, Any]], dict | None] | None = None,
 ) -> dict | None:
     """Store an ASR transcript as the lyrics.
 
     Only for songs with no lyrics, or only lyrics someone reported as wrong.
+    `find_real_lyrics` gets the transcript first; when it returns a result, it
+    stored lyrics itself and the transcript isn't.
     """
     from app.services.lyrics_transcription import transcribe_lyrics_from_vocals
 
@@ -811,6 +887,10 @@ def _run_asr_fallback(
             song_id, "lyrics_asr_fallback_unavailable", fallback_reason=fallback_reason
         )
         return None
+    if find_real_lyrics is not None:
+        found = find_real_lyrics(transcription)
+        if found is not None:
+            return found
 
     asr_provider = str(
         transcription.get("asr_provider")
@@ -851,6 +931,195 @@ def _run_asr_fallback(
         "asr_provider": asr_provider,
         "asr_model": asr_model,
     }
+
+
+def _try_web_lyrics(
+    song: SongData,
+    transcription: Mapping[str, Any],
+    *,
+    vocals_path: Path,
+    requested_language: str | None,
+    stored_language: str | None,
+    rejected_keys: Collection[str],
+    line_fixes: list,
+    run_token: tuple | None,
+    task_started_at: float,
+    queue_wait_ms: float | None,
+) -> dict[str, Any] | None:
+    """Look for the song's lyrics on the web and store them, timed.
+
+    The last try before its lyrics are an AI transcript. Only text that matches
+    the transcript becomes an option: a plain option can go on screen before
+    it's timed, so an unchecked web page must never be one. A page that leaves
+    out repeated parts gets them filled in and is a synced option. Returns the
+    task's result, or None when nothing was found or it couldn't be timed
+    (it's then still an option to switch to).
+    """
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services import lyrics_option_service as options_service
+    from app.services.lyrics_alignment import shared_alignment_inputs
+    from app.services.lyrics_language import supports_word_alignment
+    from app.services.lyrics_web_search import find_web_lyrics
+
+    song_id = song["id"]
+    _update_lyrics_alignment_job(
+        song_id,
+        status=JobStatus.PROCESSING,
+        progress=60,
+        message="Looking for the lyrics on the web",
+    )
+    with get_db_session() as session:
+        db_song = SongRepository(session).fetch(song_id)
+        if db_song is None:
+            return None
+        query = options_service.song_search(db_song)
+        rejected_keys = {
+            *rejected_keys,
+            *options_service.rejected_page_keys(session, song_id),
+        }
+    asr_words = transcription["alignment"]["words"]
+    found = find_web_lyrics(query, asr_words, rejected_keys, to_fill=True)
+    if not found:
+        return None
+
+    # With no lyrics the language was a guess from the singing; now there's text.
+    language = _resolve_song_language(
+        song_id,
+        requested=requested_language,
+        stored=stored_language,
+        lyrics=found[0].content,
+        vocals_path=vocals_path,
+    )
+    with shared_alignment_inputs():
+        found = _fill_web_pages(song_id, found, asr_words, vocals_path, language)
+    if not found:
+        return None
+
+    with get_db_session() as session:
+        db_song = _fetch_song_for_write(session, song_id, run_token)
+        if not db_song:
+            return None
+        options = options_service.merge_found(session, db_song, found)
+        session.commit()
+        texts = {item.content for item in found}
+        attempts = options_service.attempts_from_options(
+            [o for o in options if o.source == "web" and o.content in texts]
+        )
+    attempts = apply_fixes_to_attempts(attempts, line_fixes, rejected_keys)
+    if not attempts:
+        return None
+
+    if not supports_word_alignment(language):
+        return None
+    retimed = None
+    # Filled-in pages already have every line's time; plain ones still need theirs.
+    for attempt in attempts:
+        if attempt["source_type"] == "synced":
+            retimed = _store_retimed_lrc(
+                song_id,
+                attempt,
+                attempt["content"],
+                vocals_path=vocals_path,
+                language=language,
+                run_token=run_token,
+                asr_source=f"asr:{transcription.get('asr_provider') or 'whisperx'}",
+                match_ratio=1.0,
+            )
+            if retimed:
+                break
+    plain = [a for a in attempts if a["source_type"] == "plain"]
+    if not retimed and plain:
+        retimed = _retime_from_asr(
+            song_id,
+            plain,
+            vocals_path=vocals_path,
+            language=language,
+            reason="web_search",
+            run_token=run_token,
+            transcription=transcription,
+        )
+    if not retimed:
+        return None
+    return _complete_retimed(
+        song_id,
+        retimed,
+        reason="web_search",
+        task_started_at=task_started_at,
+        queue_wait_ms=queue_wait_ms,
+    )
+
+
+def _fill_web_pages(
+    song_id: str,
+    found: Sequence["FoundOption"],
+    asr_words: list[dict[str, Any]],
+    vocals_path: Path,
+    language: str,
+) -> list["FoundOption"]:
+    """The pages that cover the song, with the repeats they leave out filled in.
+
+    A filled-in page has to cover the song with its own lines, not guesses. One
+    that covers it as it is stays as it is, unless filling it in also adds more
+    lines than it loses. Filling is English only.
+    """
+    from app.services.lyrics_alignment import hear_letters
+    from app.services.lyrics_fill import fill_lyrics
+    from app.services.lyrics_options import FoundOption
+    from app.services.lyrics_retiming import lyrics_words_key
+    from app.services.lyrics_web_search import MIN_COVERED_SHARE, covers_the_song
+    from app.services.singing_map import measure_singing_map
+
+    whole = [covers_the_song(page.content, asr_words) for page in found]
+    unfilled = [page for page, covers in zip(found, whole) if covers]
+    if language != "en":
+        return unfilled
+    try:
+        letters = hear_letters(vocals_path)
+        singing = measure_singing_map(vocals_path.parent)
+        pages: list[FoundOption] = []
+        for page, covers in zip(found, whole):
+            filled = fill_lyrics(page.content, asr_words, letters, singing)
+            use = (
+                filled is not None
+                and filled.covered_share >= MIN_COVERED_SHARE
+                and (not covers or filled.count("repeat") > len(filled.lost))
+            )
+            log_lyrics_event(
+                song_id,
+                "lyrics_web_page_filled",
+                site=page.provider,
+                covers_the_song=covers,
+                used=use,
+                covered_share=filled.covered_share if filled else None,
+                repeats=filled.count("repeat") if filled else 0,
+                guesses=filled.count("guess") if filled else 0,
+                lost=len(filled.lost) if filled else 0,
+            )
+            if filled is not None and use:
+                pages.append(
+                    FoundOption(
+                        "web",
+                        "synced",
+                        filled.lrc,
+                        provider=page.provider,
+                        filled={
+                            "guesses": filled.guesses,
+                            "page_key": lyrics_words_key(page.content, "plain"),
+                        },
+                    )
+                )
+            elif covers:
+                pages.append(page)
+        return pages
+    except Exception as exc:
+        # A full GPU isn't this song's fault: the task waits and tries again.
+        if is_cuda_out_of_memory(exc):
+            raise
+        logger.warning(
+            "Couldn't fill in web lyrics for song %s", song_id, exc_info=True
+        )
+        return unfilled
 
 
 def _load_song_lyrics_state(song_id: str) -> dict[str, Any] | None:
@@ -1104,9 +1373,13 @@ def align_song_lyrics(
     With `keep_working` (library runs), a song whose lyrics already work keeps
     them: the other options are found and timed, ready to switch to.
     `language` overrides the song's stored language for this run. If a person
-    saves or reports the lyrics while it runs, it stops before its next write
-    (or notices once it's done) and queues a fresh run with the new state.
+    saves or reports the lyrics while it runs, it stops at its next step or
+    write (or notices once it's done) and queues a fresh run with the new
+    state. A run down to its slow last resort makes way for a song waiting for
+    lyrics, and starts again on the low-priority queue.
     """
+    from app.services.lyrics_offset import SweepInterrupted
+
     from .lyrics_dispatch import alignment_is_still_wanted
 
     if not alignment_is_still_wanted(song_id, self.request.id):
@@ -1139,6 +1412,21 @@ def align_song_lyrics(
             message="Lyrics changed while aligning; starting again",
         )
         result = {"status": "superseded", "song_id": song_id}
+    except SweepInterrupted:
+        log_lyrics_event(song_id, "lyrics_run_made_way")
+        _complete_lyrics_alignment_job(
+            song_id,
+            status=JobStatus.COMPLETED,
+            message="Letting a waiting song go first; starting again after it",
+        )
+        _queue_run_again(
+            song_id,
+            include_remote=include_remote,
+            source=source,
+            language=language,
+            background=True,
+        )
+        return {"status": "made_way", "song_id": song_id}
     except Exception as exc:
         if is_cuda_out_of_memory(exc):
             return _retry_when_gpu_frees_up(self, song_id, exc)
@@ -1159,7 +1447,7 @@ def align_song_lyrics(
             _save_word_timing_version(song_id, result)
             # The vocal range reads the lyrics' line times, so it waits for them.
             queue_vocal_range_if_ready(song_id)
-            _queue_shift_check(song_id, result)
+            _queue_lyrics_checks(song_id, result)
             return result
         log_lyrics_event(
             song_id,
@@ -1256,12 +1544,19 @@ def _lyrics_changed_since(song_id: str, run_token: tuple) -> bool:
         return song is not None and _lyrics_run_token(session, song) != run_token
 
 
-def _queue_fresh_run(
+def _stop_if_lyrics_changed(song_id: str, run_token: tuple) -> None:
+    """Called between slow steps, so a run nobody wants any more ends early."""
+    if _lyrics_changed_since(song_id, run_token):
+        raise LyricsChangedDuringRun(song_id)
+
+
+def _queue_run_again(
     song_id: str,
     *,
     include_remote: bool,
     source: Optional[str],
     language: Optional[str],
+    background: bool = False,
 ) -> None:
     from app.db.database import get_db_session
     from app.repositories.song_repository import SongRepository
@@ -1272,8 +1567,46 @@ def _queue_fresh_run(
         song = SongRepository(session).fetch(song_id)
         if song is not None:
             enqueue_song_alignment(
-                song, include_remote=include_remote, source=source, language=language
+                song,
+                include_remote=include_remote,
+                source=source,
+                language=language,
+                background=background,
             )
+
+
+def _picked_lyrics_are_timed(song_id: str) -> bool:
+    """Whether a person picked the lyrics on screen and their timing fits."""
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services.lyrics_repair import lyrics_work
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        return (
+            song is not None
+            and song.lyrics_hand_picked_at is not None
+            and lyrics_work(session, song)
+        )
+
+
+def _queue_fresh_run(
+    song_id: str,
+    *,
+    include_remote: bool,
+    source: Optional[str],
+    language: Optional[str],
+) -> None:
+    """Start over with the lyrics as they are now, unless someone switched to
+    an option that came with its timing: there's nothing left to do for those."""
+    if _picked_lyrics_are_timed(song_id):
+        log_lyrics_event(song_id, "lyrics_fresh_run_not_needed")
+        _save_word_timing_version(song_id, {"status": "ok"})
+        queue_vocal_range_if_ready(song_id)
+        return
+    _queue_run_again(
+        song_id, include_remote=include_remote, source=source, language=language
+    )
 
 
 def _align_one_attempt(
@@ -1511,21 +1844,27 @@ def _store_known_shift(
     }
 
 
-def _queue_shift_check(song_id: str, result: Mapping[str, Any]) -> None:
-    """Queue the whole-song shift check for lyrics a search found, now they're stored.
+def _queue_lyrics_checks(song_id: str, result: Mapping[str, Any]) -> None:
+    """Queue the checks of lyrics a search found, now they're stored.
 
-    Not for a transcript, whose times come from this recording, or for lyrics
-    stored any other way (hand-picked, or re-timed from the recording).
+    Lyrics stored with their own line times get the whole-song shift check,
+    which queues the check against the singing once it's done. Shifted and
+    re-timed ones only get the second. A transcript, whose words and times
+    come from this recording, and hand-picked lyrics get neither.
     """
+    status = result.get("status")
     if (
-        result.get("status") != "ok"
+        status not in {"ok", "offset_corrected", "retimed"}
         or result.get("option_id") is None
         or _is_transcript_attempt(result)
     ):
         return
-    from .lyrics_dispatch import queue_lyrics_shift_check
+    from .lyrics_dispatch import queue_lyrics_heard_check, queue_lyrics_shift_check
 
-    queue_lyrics_shift_check(song_id)
+    if status == "ok":
+        queue_lyrics_shift_check(song_id)
+    else:
+        queue_lyrics_heard_check(song_id)
 
 
 def _sync_options_after_run(song_id: str, result: Mapping[str, Any]) -> None:
@@ -1590,7 +1929,6 @@ def _align_song_lyrics(
     logger.info("[PIPELINE] align_song_lyrics starting for song %s", song_id)
     from app.config import get_config
     from app.db.database import get_db_session
-    from app.repositories.song_repository import SongRepository
 
     task_started_at = perf_counter()
     lyrics_job = job_repository.get_by_id(_get_lyrics_job_id(song_id))
@@ -1701,6 +2039,7 @@ def _align_song_lyrics(
         attempts, state.get("line_fixes", []), rejected_keys
     )
     attempts_elapsed_ms = round((perf_counter() - attempts_started_at) * 1000, 1)
+    requested_language = language
     # Every attempt is the same song's words, so the first one's text decides.
     language = _resolve_song_language(
         song_id,
@@ -1768,11 +2107,41 @@ def _align_song_lyrics(
         ),
     )
 
+    from app.services.lyrics_language import supports_word_alignment
+    from app.services.lyrics_web_search import can_search_web
+
+    web_search = (
+        include_remote
+        and source != "synced"
+        and supports_word_alignment(language)
+        and can_search_web(song_data["title"], song_data["artist"])
+    )
+
+    def try_web_lyrics(transcription: Mapping[str, Any]) -> dict[str, Any] | None:
+        return _try_web_lyrics(
+            song_data,
+            transcription,
+            vocals_path=vocals_path,
+            requested_language=requested_language,
+            stored_language=stored_language,
+            rejected_keys=rejected_keys,
+            line_fixes=state.get("line_fixes", []),
+            run_token=run_token,
+            task_started_at=task_started_at,
+            queue_wait_ms=queue_wait_ms,
+        )
+
     if not attempts:
         logger.debug("align_song_lyrics: no lyrics available for song %s", song_id)
         log_lyrics_event(song_id, "lyrics_no_candidates")
         asr_result = _run_asr_fallback(
-            song_id, vocals_path, language, "no_candidates", rejected_keys, run_token
+            song_id,
+            vocals_path,
+            language,
+            "no_candidates",
+            rejected_keys,
+            run_token,
+            find_real_lyrics=try_web_lyrics if web_search else None,
         )
         if asr_result:
             return asr_result
@@ -1782,8 +2151,6 @@ def _align_song_lyrics(
             message="Lyrics alignment finished: no lyrics candidates found",
         )
         return {"status": "no_lyrics", "song_id": song_id}
-
-    from app.services.lyrics_language import supports_word_alignment
 
     if not supports_word_alignment(language):
         # The lyrics fetched above still scroll line by line.
@@ -1910,6 +2277,16 @@ def _align_song_lyrics(
                     task_started_at=task_started_at,
                     queue_wait_ms=queue_wait_ms,
                 )
+        # Web lyrics found before were just tried; searching would find them again.
+        if web_search and not any(a["source"].startswith("web:") for a in found_plain):
+            from app.services.lyrics_transcription import transcribe_lyrics_from_vocals
+
+            transcription = transcribe_lyrics_from_vocals(
+                vocals_path=vocals_path, language=language
+            )
+            web_result = try_web_lyrics(transcription) if transcription else None
+            if web_result:
+                return web_result
 
     best_result = None
     best_attempt = None
@@ -1923,6 +2300,7 @@ def _align_song_lyrics(
 
     with shared_alignment_inputs():
         for idx, attempt in enumerate(timed_attempts):
+            _stop_if_lyrics_changed(song_id, run_token)
             result = _align_one_attempt(
                 song_id,
                 attempt,
@@ -1949,11 +2327,15 @@ def _align_song_lyrics(
         passing = [
             entry for entry in timed if entry[2]["mean_score"] >= MIN_ALIGNMENT_SCORE
         ]
+        # Web lyrics were checked against a transcript when they were found, so
+        # the song's own transcript doesn't win them back with its better score.
+        if any(entry[1]["source"].startswith("web:") for entry in passing):
+            passing = [e for e in passing if not _is_transcript_attempt(e[1])]
         passing.sort(key=lambda entry: _timed_rank(entry[1], entry[2]), reverse=True)
 
         # A whole-song shift found before is kept. Looking for a new one takes
         # about 25 alignments, so that waits until these lyrics are stored
-        # (_queue_shift_check).
+        # (_queue_lyrics_checks).
         if passing:
             idx, attempt, result = passing[0]
             shifted = _store_known_shift(
@@ -2137,6 +2519,7 @@ def _align_song_lyrics(
                 "errors": align_error_count,
             }
 
+        _stop_if_lyrics_changed(song_id, run_token)
         # The song has lyrics, so a transcript never replaces them; it can only time them.
         retimed = _retime_from_asr(
             song_id,

@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import WebSocketDisconnect
 
+from app.schemas.job import JobData
 from app.ws.jobs import (
     _credentials_valid,
-    broadcast_all_jobs,
     broadcast_job_cancelled,
     broadcast_job_completed,
     broadcast_job_created,
@@ -17,6 +17,8 @@ from app.ws.jobs import (
     get_current_jobs_list,
     websocket_jobs_endpoint,
 )
+
+JOB = JobData(id="j1", status="processing")
 
 
 def _make_ws():
@@ -52,7 +54,7 @@ async def test_get_current_jobs_list_returns_list():
         MockService.return_value.get_in_flight_jobs.return_value = [mock_job]
         result = await get_current_jobs_list()
     assert isinstance(result, list)
-    assert result[0]["id"] == "job-1"
+    assert result[0].id == "job-1"
 
 
 @pytest.mark.asyncio
@@ -68,16 +70,16 @@ async def test_get_current_jobs_list_returns_empty_on_error():
 async def test_get_current_jobs_list_skips_jobs_without_a_song():
     """A session's playlist job carries the join code in its id; it never goes out."""
     song_job = MagicMock(song_id="song-1")
-    song_job.to_dict.return_value = {"id": "job-1"}
+    song_job.to_dict.return_value = {"id": "job-1", "status": "pending"}
     playlist_job = MagicMock(song_id=None)
-    playlist_job.to_dict.return_value = {"id": "playlist-ABCD"}
+    playlist_job.to_dict.return_value = {"id": "playlist-ABCD", "status": "pending"}
     with patch("app.ws.jobs.JobsService") as MockService:
         MockService.return_value.get_in_flight_jobs.return_value = [
             song_job,
             playlist_job,
         ]
         result = await get_current_jobs_list()
-    assert [j["id"] for j in result] == ["job-1"]
+    assert [j.id for j in result] == ["job-1"]
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +189,7 @@ async def test_endpoint_request_jobs_list():
     ws = _make_ws()
     manager = _make_manager()
     ws.receive_text.side_effect = _msg({"type": "request_jobs_list"})
-    with patch("app.ws.jobs.get_current_jobs_list", return_value=[{"id": "j1"}]):
+    with patch("app.ws.jobs.get_current_jobs_list", return_value=[JOB]):
         await websocket_jobs_endpoint(ws, manager)
     messages = [json.loads(c[0][0]) for c in ws.send_text.call_args_list]
     assert any(m["type"] == "jobs_list" for m in messages)
@@ -211,48 +213,39 @@ async def test_endpoint_unknown_message_type_sends_error():
 @pytest.mark.asyncio
 async def test_broadcast_job_update():
     manager = _make_manager()
-    await broadcast_job_update(manager, {"id": "j1"})
+    await broadcast_job_update(manager, JOB)
     manager.broadcast_to_room.assert_called_once()
     msg = manager.broadcast_to_room.call_args[0][1]
-    assert msg["type"] == "job_updated"
+    assert msg.type == "job_updated"
 
 
 @pytest.mark.asyncio
 async def test_broadcast_job_created():
     manager = _make_manager()
-    await broadcast_job_created(manager, {"id": "j1"})
+    await broadcast_job_created(manager, JOB)
     msg = manager.broadcast_to_room.call_args[0][1]
-    assert msg["type"] == "job_created"
+    assert msg.type == "job_created"
 
 
 @pytest.mark.asyncio
 async def test_broadcast_job_completed():
     manager = _make_manager()
-    await broadcast_job_completed(manager, {"id": "j1"})
+    await broadcast_job_completed(manager, JOB)
     msg = manager.broadcast_to_room.call_args[0][1]
-    assert msg["type"] == "job_completed"
+    assert msg.type == "job_completed"
 
 
 @pytest.mark.asyncio
 async def test_broadcast_job_failed():
     manager = _make_manager()
-    await broadcast_job_failed(manager, {"id": "j1"})
+    await broadcast_job_failed(manager, JOB)
     msg = manager.broadcast_to_room.call_args[0][1]
-    assert msg["type"] == "job_failed"
+    assert msg.type == "job_failed"
 
 
 @pytest.mark.asyncio
 async def test_broadcast_job_cancelled():
     manager = _make_manager()
-    await broadcast_job_cancelled(manager, {"id": "j1"})
+    await broadcast_job_cancelled(manager, JOB)
     msg = manager.broadcast_to_room.call_args[0][1]
-    assert msg["type"] == "job_cancelled"
-
-
-@pytest.mark.asyncio
-async def test_broadcast_all_jobs():
-    manager = _make_manager()
-    await broadcast_all_jobs(manager, [{"id": "j1"}, {"id": "j2"}])
-    msg = manager.broadcast_to_room.call_args[0][1]
-    assert msg["type"] == "jobs_list"
-    assert len(msg["jobs"]) == 2
+    assert msg.type == "job_cancelled"

@@ -20,6 +20,7 @@ from app.services.lrc_offset_layer import (
     SWEEP_MAX_SECONDS,
     SWEEP_STEP_SECONDS,
     is_current,
+    known_scores,
     lrc_md5,
     read_layer,
 )
@@ -61,6 +62,7 @@ def _song_inputs(song_id: str) -> Optional[dict[str, Any]]:
             "pending_shift": song.lrc_offset_pending_shift,
             "version": song.lrc_offset_version,
             "md5": song.lrc_offset_lrc_md5,
+            "known_scores": known_scores(read_layer(song)),
         }
 
 
@@ -158,6 +160,7 @@ def sweep_and_store(
             fine_reach=SWEEP_FINE_REACH_SECONDS,
             fine_around_zero=False,
             should_stop=should_stop,
+            known_scores=inputs["known_scores"],
         ),
         gpu_retries,
     )
@@ -422,10 +425,13 @@ def check_song_lyrics_shift(self, song_id: str) -> dict:
     Runs on the low-priority lyrics queue. Someone waiting for lyrics sends it
     back to that queue; a song on stage or a full GPU has it look again in a
     minute. A measured shift is kept on the song, so looking again is cheap.
+    The check against the singing (check_song_lyrics_heard) comes after it.
     """
     from app.services.gpu_memory import free_cached_gpu_memory, is_cuda_out_of_memory
     from app.services.lyrics_offset import SweepInterrupted
     from app.services.lyrics_timing import log_lyrics_event
+
+    from .lyrics_dispatch import queue_lyrics_heard_check
 
     started = time.perf_counter()
     countdown = SHIFT_CHECK_WAIT_SECONDS
@@ -452,4 +458,5 @@ def check_song_lyrics_shift(self, song_id: str) -> dict:
         and self.request.retries < self.max_retries
     ):
         raise self.retry(countdown=countdown)
+    queue_lyrics_heard_check(song_id)
     return {"status": outcome, "song_id": song_id}

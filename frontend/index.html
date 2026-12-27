@@ -23,12 +23,20 @@
     
     <!-- PWA Meta Tags -->
     <meta name="application-name" content="Open Karaoke Studio" />
-    <meta name="description" content="Your open-source AI powered karaoke studio! Create instrumentals and manage your karaoke library." />
+    <meta name="description" content="Turn any song into karaoke. AI separates the vocals and times the lyrics, and guests queue songs from their phones." />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Open Karaoke Studio" />
     
+    <!-- Link previews (LinkedIn, Slack, Discord...). og:image and og:url are
+         added by the publicUrlTags plugin in vite.config.ts, from VITE_PUBLIC_URL. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Open Karaoke Studio" />
+    <meta property="og:title" content="Open Karaoke Studio" />
+    <meta property="og:description" content="Turn any song into karaoke. AI separates the vocals and times the lyrics, and guests queue songs from their phones." />
+    <meta name="twitter:card" content="summary_large_image" />
+
     <title>Open Karaoke Studio</title>
     <!-- Apply the saved theme before the stylesheet paints, so a non-default
          theme doesn't flash the default (cyberpunk, set on <html>) first.

@@ -92,14 +92,17 @@ control that sends messages over the session WebSocket. The audio lives in the T
 
 ### One page, many screens
 
-`/stage` renders `Stage.tsx`, which does three things and nothing else:
+`/stage` renders `Stage.tsx`, which does four things and nothing else:
 
 1. **Finds or starts tonight's session.** On mount it tries to recover a session (this browser's
    storage first, then the server). If there's nothing to resume it shows `CreateSessionScreen`.
    That flow is documented in [sessions-realtime.md § Created: only on the Stage](sessions-realtime.md#created-only-on-the-stage).
-2. **Holds the queue.** `useQueue(displayCode)` over REST, refetched whenever `queue_updated`
+2. **Asks to be the stage.** Only one tab plays the songs. The others show `StageStandbyScreen`,
+   which plays nothing and offers "Move the stage here". See
+   [One tab is the stage](sessions-realtime.md#one-tab-is-the-stage).
+3. **Holds the queue.** `useQueue(displayCode)` over REST, refetched whenever `queue_updated`
    arrives on the WebSocket.
-3. **Renders `StageShell`** with the queue's `current`, `upcoming` and `turn`, plus handlers for
+4. **Renders `StageShell`** with the queue's `current`, `upcoming` and `turn`, plus handlers for
    "play this item" and "remove this item".
 
 `StageShell` owns everything the screen does with that data. Its one design rule, from its header
@@ -591,8 +594,12 @@ Things worth knowing about this path:
 - **"Sing it now"** on the confirm screen goes through `useSongActions.handlePlayAs`: add to the
   queue, then `POST /play`, then `shell.openPerformance()`. From there it's the same path.
   **Sing this** in the processing list ([useSingThis.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/hooks/useSingThis.ts))
-  calls the same `handlePlayAs`, under the singer the rotation says is up.
+  calls the same `handlePlayAs`, under the singer the rotation says is up. While a song is under
+  way it opens the confirm screen instead.
 - **The transport's ⏭ and the queue rail's ▶** call the same `onPlayFromQueue`.
+
+- **A song skipped with nothing after it** (the Live page's Skip) leaves the queue without a new
+  `current`. `useKaraokePlayer` fades it out and unloads it.
 
 ## Syncing with other screens
 
@@ -603,7 +610,7 @@ The TV is the session owner's device, so the server accepts its player messages.
 | A song is set | `song_loaded {songId, duration}` | Updates and persists the session's playback state, relays to the room |
 | Stems decoded | `song_ready {songId, duration}` | Same, with `is_ready` |
 | Stems failed to load or decode | `song_failed {songId}` | Clears `is_ready` and gives the song's turn back (see [Sessions § A song that never plays](sessions-realtime.md#a-song-that-never-plays)) |
-| Play / pause pressed | `playback_play` / `playback_pause` | Same |
+| Play / pause pressed, or the song runs out | `playback_play` / `playback_pause` | Same |
 | Every 300 ms while playing, and on pause/seek | `update_player_state {isPlaying, currentTime, duration}` | Persists, relays `performance_state`, and logs the song as sung the first time it passes 90% |
 | A fader or lyrics size/offset changes, a song loads, or the TV reconnects as owner | `update_performance_control {control, value}` | Updates the in-memory dict, relays `control_updated`. Not persisted. |
 
@@ -612,8 +619,10 @@ In short: the player messages are session-owner only, and `update_performance_co
 any connection but limited to the mix/display controls.
 
 **What the TV listens to.** `useKaraokePlayerStore.connect()` registers handlers for
-`performance_state`, `control_updated`, `playback_play` and `playback_pause`, and applies them
-through `updateFromWebSocket`. Two guards stop the TV fighting its own echoes:
+`performance_state`, `control_updated`, `playback_play`, `playback_pause` and `playback_restart`, and
+applies them through `updateFromWebSocket`. The last three come from the admin
+[Live page](sessions-realtime.md#the-live-page). A device with no song loaded shows a remote
+play or pause but plays nothing and reports nothing. Two guards stop the TV fighting its own echoes:
 
 - **For 1 s after a local change**, the local value wins: any incoming value for that control is
   ignored, not only the echo. The TV re-broadcasts its state every few hundred ms, and a broadcast
@@ -778,6 +787,11 @@ text). It starts on whoever's turn it is, not on seat one
 ([useDefaultSinger.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/hooks/useDefaultSinger.ts)). Then "Sing it
 now" (only for processed songs) or "Add to queue".
 
+While a song is under way ([useSongInProgress.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/hooks/useSongInProgress.ts):
+playing, paused or counting in) the screen says whose song "Sing it now" would stop, and Enter
+starts on "Add to queue". Playing a song from a library card on the stage device comes here too,
+through `/stage`.
+
 ### Handoff: between songs
 
 [`HandoffScreen`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/screens/HandoffScreen.tsx) renders the server's `queue.turn` and never decides
@@ -918,7 +932,6 @@ Who reads which:
 | Reader | Counts |
 |---|---|
 | Recently Sang, Songs You've Sung, the recap playlist, plays on the lyrics feedback page | Finished rows only |
-| The rotation's "first song of the night" (`turn_service._has_sung`) | Any row: a song stopped halfway was still their turn |
 
 So the last song of the night is logged if it got to 90%, and `POST /skip` logs nothing (noted in
 [sessions-realtime.md](sessions-realtime.md#smaller-things)). Rows written before `finished_at`
@@ -969,6 +982,8 @@ stage starts songs by itself, so the panel keeps these small.
 | [wheelModel.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/wheel/wheelModel.test.ts) | Letter grouping, letter stepping, hold rates, scroll routing, the info card's derived facts |
 | [turnItem.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/turnItem.test.ts) | `findTurnItem` |
 | [useDefaultSinger.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/hooks/useDefaultSinger.test.ts) | Picker starts on the turn's performer, falls back to seat one |
+| [SongConfirmScreen.test.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/screens/SongConfirmScreen.test.tsx) | The warning before stopping a song, and what Enter does |
+| [useStageRoleStore.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/useStageRoleStore.test.ts), [stageTab.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/lib/stageTab.test.ts) | Going quiet when the stage moves, keeping it while a song is loaded, the tab's id across a reload |
 | [useSongStart.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/player/hooks/useSongStart.test.ts), [useSongCountdownStore.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/useSongCountdownStore.test.ts) | Which starts count, hold on 1, waiting while covered, play mid-count |
 | [presenceStore.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/presenceStore.test.ts) | When a phone opens its controls, when the stage prompts |
 | [websocketSync.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/shared/websocketSync.test.ts) | A local change wins over stale broadcasts for the debounce window |

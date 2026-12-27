@@ -97,7 +97,7 @@ case $COMMAND in
         echo -e "${BLUE}🚀 Building and starting...${NC}"
 
         # Docker would create a missing bind-mount folder owned by root
-        mkdir -p karaoke_library secrets
+        mkdir -p karaoke_library
 
         docker compose up -d --build
 

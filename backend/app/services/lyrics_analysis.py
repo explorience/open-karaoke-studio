@@ -88,7 +88,7 @@ def analyze_timing_gaps(
 ) -> list[SectionBreakCandidate]:
     """Find timing gaps between consecutive lines that are significantly larger than median."""
     # Filter to lines with actual text
-    text_lines = [l for l in lines if l["text"]]
+    text_lines = [ln for ln in lines if ln["text"]]
     if len(text_lines) < 3:
         return []
 
@@ -162,11 +162,11 @@ def analyze_text_repetition(
     min_repetitions: int = 2,
 ) -> list[SectionBreakCandidate]:
     """Find repeated groups of lines (choruses) and mark boundaries around them."""
-    text_lines = [l for l in lines if l["text"]]
+    text_lines = [ln for ln in lines if ln["text"]]
     if len(text_lines) < min_group_size * min_repetitions:
         return []
 
-    normalized = [_normalize_text(l["text"]) for l in text_lines]
+    normalized = [_normalize_text(ln["text"]) for ln in text_lines]
 
     # Pass 1: collect all repeated groups across every size.
     group_data: dict[int, dict[str, list[int]]] = {}
@@ -341,7 +341,7 @@ def _build_modified_lrc(
     for c in filtered:
         idx = c["after_line_index"]
         # Don't insert if there's already a break (empty line) right after
-        next_lines = [l for l in lines if l["line_index"] == idx + 1]
+        next_lines = [ln for ln in lines if ln["line_index"] == idx + 1]
         if next_lines and not next_lines[0]["text"]:
             continue
         break_after[idx] = c["timestamp"]
@@ -380,17 +380,17 @@ def analyze_lyrics(lrc_content: str, min_confidence: float = 0.3) -> AnalysisRes
             ),
         )
 
-    existing_breaks = sum(1 for l in lines if not l["text"])
+    existing_breaks = sum(1 for ln in lines if not ln["text"])
 
     timing_candidates = analyze_timing_gaps(lines)
     repetition_candidates = analyze_text_repetition(lines)
     fused = fuse_candidates(timing_candidates, repetition_candidates)
 
     # Count repeated groups for stats
-    text_lines = [l for l in lines if l["text"]]
+    text_lines = [ln for ln in lines if ln["text"]]
     repeated_groups = 0
     if len(text_lines) >= 4:
-        normalized = [_normalize_text(l["text"]) for l in text_lines]
+        normalized = [_normalize_text(ln["text"]) for ln in text_lines]
         for group_size in range(2, min(7, len(text_lines))):
             seen: dict[str, int] = defaultdict(int)
             for i in range(len(normalized) - group_size + 1):

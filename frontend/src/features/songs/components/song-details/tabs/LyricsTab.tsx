@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from "react";
-import { Song } from "@/types/Song";
+import { SongDetail } from "@/types/Song";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,7 +20,7 @@ import { useAccess } from "@/hooks/useAccess";
 const logger = createLogger("component:LyricsTab");
 
 interface LyricsTabProps {
-  song: Song;
+  song: SongDetail;
 }
 
 export const LyricsTab: React.FC<LyricsTabProps> = ({ song }) => {

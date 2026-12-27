@@ -56,8 +56,8 @@ interface StageLayoutProps {
   songId: string;
   current?: KaraokeQueueItemWithSong | null;
   upcoming: KaraokeQueueItemWithSong[];
-  onPlayFromQueue: (id: string) => void;
-  onRemoveFromQueue: (id: string) => void;
+  onPlayFromQueue: (id: number) => void;
+  onRemoveFromQueue: (id: number) => void;
   /**
    * Fullscreen, owned by the stage shell. The container it targets is the
    * shell's root, not this one, so the shell's other screens stay inside

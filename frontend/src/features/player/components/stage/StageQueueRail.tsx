@@ -20,8 +20,8 @@ const railLabelClass =
 interface StageQueueRailProps {
   current?: KaraokeQueueItemWithSong | null;
   upcoming: KaraokeQueueItemWithSong[];
-  onPlay?: (id: string) => void;
-  onRemove?: (id: string) => void;
+  onPlay?: (id: number) => void;
+  onRemove?: (id: number) => void;
 }
 
 const StageQueueRail: React.FC<StageQueueRailProps> = ({

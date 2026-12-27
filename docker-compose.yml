@@ -53,7 +53,6 @@ services:
       - "15123:5123"
     volumes:
       - ./karaoke_library:/app/karaoke_library
-      - ./secrets:/app/secrets:ro
       - backend_logs:/app/backend/logs
     environment:
       - ENVIRONMENT=production
@@ -72,7 +71,6 @@ services:
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-${KARAOKE_PROXY_IP:-172.30.250.10}}
       - DISCOGS_TOKEN=${DISCOGS_TOKEN}
       - ACOUSTID_API_KEY=${ACOUSTID_API_KEY}
-      - YTDLP_COOKIES_FILE=${YTDLP_COOKIES_FILE:-/app/secrets/yt-cookies.txt}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5123/api/health"]
       interval: 5s
@@ -102,7 +100,6 @@ services:
     command: ./celery_workers.sh
     volumes:
       - ./karaoke_library:/app/karaoke_library
-      - ./secrets:/app/secrets:ro
       - backend_logs:/app/backend/logs
       # Demucs weights (torch hub) and the torch.compile kernel cache; without it a
       # recreated container re-downloads the weights and recompiles the Roformers
@@ -120,7 +117,7 @@ services:
       - OMP_NUM_THREADS=1
       - DISCOGS_TOKEN=${DISCOGS_TOKEN}
       - ACOUSTID_API_KEY=${ACOUSTID_API_KEY}
-      - YTDLP_COOKIES_FILE=${YTDLP_COOKIES_FILE:-/app/secrets/yt-cookies.txt}
+      - BRAVE_SEARCH_API_KEY=${BRAVE_SEARCH_API_KEY:-}
     depends_on:
       redis:
         condition: service_healthy
@@ -150,6 +147,8 @@ services:
         VITE_DEMO_RECORDING_URL: ${VITE_DEMO_RECORDING_URL:-}
         # Docs site the guided tour's "how this works" links point to; hidden when empty.
         VITE_DOCS_URL: ${VITE_DOCS_URL:-}
+        # The site's public address, for the link-preview image (og:image needs a full URL).
+        VITE_PUBLIC_URL: ${VITE_PUBLIC_URL:-}
     restart: unless-stopped
     stop_grace_period: 5s
     ports:

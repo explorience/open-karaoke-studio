@@ -112,7 +112,7 @@ export const SongPanel: React.FC<{
   basics: SongBasics;
   /** False when the song has no audio files to play. */
   hasAudio?: boolean;
-  lyrics?: { syncedLyrics?: string; plainLyrics?: string };
+  lyrics?: { syncedLyrics?: string | null; plainLyrics?: string | null };
   details?: React.ReactNode;
   children?: React.ReactNode;
 }> = ({ basics, hasAudio = true, lyrics, details, children }) => (

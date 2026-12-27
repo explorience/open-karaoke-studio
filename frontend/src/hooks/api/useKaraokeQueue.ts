@@ -13,23 +13,12 @@ import {
   KaraokeQueueStateResponse,
   SessionTurn,
 } from "@/types/KaraokeQueue";
+import type { QueuePlayResponse } from "@/types/api.gen";
 import { createLogger } from "@/lib/logger";
 
 const logger = createLogger("hook:queue");
 
 type QueueApiResponse = KaraokeQueueStateResponse | KaraokeQueueItem[];
-
-interface QueuePlayResponse {
-  id: string;
-  title: string;
-  artist: string;
-  album?: string | null;
-  duration?: number | null;
-  coverArt?: string;
-  syncedLyrics?: string | null;
-  plainLyrics?: string | null;
-  singer: string;
-}
 
 type QueueQueryOptions = Omit<
   UseQueryOptions<
@@ -132,16 +121,17 @@ export function useAddToKaraokeQueue(
  * Hook: Remove an item from the queue
  */
 import { useMutation } from "@tanstack/react-query";
+
 export function useRemoveFromKaraokeQueue(
   sessionCode?: string,
   options?: Omit<
-    UseMutationOptions<{ success: boolean }, Error, string, unknown>,
+    UseMutationOptions<{ success: boolean }, Error, number, unknown>,
     "mutationFn"
   >,
 ) {
   // Custom mutation for dynamic URL based on id
-  return useMutation<{ success: boolean }, Error, string, unknown>({
-    mutationFn: async (id: string) => {
+  return useMutation<{ success: boolean }, Error, number, unknown>({
+    mutationFn: async (id: number) => {
       const url = `/api/karaoke-queue/${id}${sessionCode ? `?session_code=${sessionCode}` : ""}`;
       const response = await apiFetch(url, {
         method: "DELETE",
@@ -169,12 +159,12 @@ export function useRemoveFromKaraokeQueue(
 export function usePlayFromKaraokeQueue(
   sessionCode?: string,
   options?: Omit<
-    UseMutationOptions<QueuePlayResponse, Error, string, unknown>,
+    UseMutationOptions<QueuePlayResponse, Error, number, unknown>,
     "mutationFn"
   >,
 ) {
-  return useMutation<QueuePlayResponse, Error, string, unknown>({
-    mutationFn: async (id: string) => {
+  return useMutation<QueuePlayResponse, Error, number, unknown>({
+    mutationFn: async (id: number) => {
       const url = `/api/karaoke-queue/${id}/play${sessionCode ? `?session_code=${sessionCode}` : ""}`;
       const response = await apiFetch(url, {
         method: "POST",

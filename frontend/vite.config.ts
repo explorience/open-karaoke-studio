@@ -1,8 +1,32 @@
 import path from "path";
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
+
+/**
+ * The link-preview tags that need the site's own address: og:image must be a full URL for
+ * LinkedIn and most other scrapers. Without VITE_PUBLIC_URL the image is given as a path,
+ * which some sites resolve and some don't, and og:url is left out.
+ */
+function publicUrlTags(publicUrl: string): Plugin {
+  const base = publicUrl.replace(/\/+$/, "");
+  const meta = (property: string, content: string): HtmlTagDescriptor => ({
+    tag: "meta",
+    attrs: { property, content },
+    injectTo: "head",
+  });
+  return {
+    name: "public-url-tags",
+    transformIndexHtml: () => [
+      meta("og:image", `${base}/og-image.png`),
+      meta("og:image:width", "1200"),
+      meta("og:image:height", "630"),
+      meta("og:image:alt", "Open Karaoke Studio: any song, turned into karaoke by AI"),
+      ...(base ? [meta("og:url", `${base}/`)] : []),
+    ],
+  };
+}
 
 export default defineConfig(({ mode }) => {
   // Load env variables based on the current mode (development, production, etc.)
@@ -13,6 +37,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      publicUrlTags(env.VITE_PUBLIC_URL ?? ""),
       VitePWA({
         // No service worker: it served cached copies of the app, so a deploy
         // reached open phones and the stage only after an "Update now" reload.

@@ -39,8 +39,8 @@ interface LyricsDisplayProps {
   songId?: string;
   songTitle?: string;
   songArtist?: string;
-  songAlbum?: string;
-  songDuration?: number; // in seconds
+  songAlbum?: string | null;
+  songDuration?: number | null; // in seconds
   // Optional seek callback for clicking on lyrics
   onSeek?: (timeSeconds: number) => void;
   // Optional instrumental-interval style configuration
@@ -276,19 +276,24 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
       return (
         // Faded with a mask rather than a painted scrim: a gradient overlay
         // has to guess the backdrop, and its edges show wherever it guesses wrong.
-        <div
-          className={`relative h-full w-full mask-image-fade-y ${className}`}
-        >
-          <KaraokeLyricsRenderer
-            parsedData={parsedLrcDataWithWords}
-            currentTime={currentTime}
-            isPlaying={isPlaying}
-            songId={songId}
-            lyricsSize={lyricsSize}
-            lyricsOffset={lyricsOffset}
-            instrumentalStyle={instrumentalStyle}
-            onSeek={onSeek}
-          />
+        <div className={`flex h-full w-full flex-col ${className}`}>
+          <div className="relative min-h-0 w-full flex-1 mask-image-fade-y">
+            <KaraokeLyricsRenderer
+              parsedData={parsedLrcDataWithWords}
+              currentTime={currentTime}
+              isPlaying={isPlaying}
+              songId={songId}
+              lyricsSize={lyricsSize}
+              lyricsOffset={lyricsOffset}
+              instrumentalStyle={instrumentalStyle}
+              onSeek={onSeek}
+            />
+          </div>
+          {alignmentWords?.some((word) => word.guess) && (
+            <p className="shrink-0 pt-1 text-center text-sm leading-tight text-foreground-faint">
+              Lines in <em>italics</em> are AI&apos;s best guess.
+            </p>
+          )}
         </div>
       );
     }

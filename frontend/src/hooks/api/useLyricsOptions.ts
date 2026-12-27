@@ -7,51 +7,21 @@ import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { apiSend, useApiMutation, useApiQuery } from "@/hooks/api/useApi";
+import type {
+  LyricsOptionResponse,
+  LyricsOptionUsedResponse,
+  UseLyricsOptionRequest,
+} from "@/types/api.gen";
 
 /** As the source had it, or moved by the whole-song shift. */
-export type LyricsTiming = "found" | "shifted";
+export type LyricsTiming = LyricsOptionUsedResponse["previousTiming"];
 
-export interface LyricsOption {
-  id: number;
-  /** "YouTube Music", "LRCLIB", "Written by AI"… */
-  label: string;
-  source: string;
-  /** Who the source got it from ("LyricFind") or its id there. */
-  provider: string | null;
-  kind: "synced" | "plain";
-  status: "found" | "timed" | "untimed";
-  confidence: number;
-  /** The same words from two sources share it. */
-  wordsKey: string | null;
-  matchedVideo: boolean;
-  isCurrent: boolean;
-  /** On the current option: which of its timings is on screen. */
-  shownTiming: LyricsTiming | null;
-  /** Lined up with the vocals already, so it shows at once when picked. */
-  timed: boolean;
-  /** LRC to show (timed, or the source's own line times); null for plain. */
-  lrc: string | null;
-  /** The same LRC moved by a whole-song shift that lined it up better. */
-  shiftedLrc: string | null;
-  shift: number | null;
-  plain: string | null;
-}
+export type LyricsOption = LyricsOptionResponse;
 
 /** Where a pick was made, recorded with it. */
-export type LyricsOptionVia =
-  | "panel_words"
-  | "panel_timing"
-  | "dropdown"
-  | "next"
-  | "undo";
+export type LyricsOptionVia = NonNullable<UseLyricsOptionRequest["via"]>;
 
-export interface UseLyricsOptionResult {
-  option: LyricsOption;
-  previousOptionId: number | null;
-  previousTiming: LyricsTiming;
-  /** The option had no timing yet; it's being timed in the background. */
-  timingQueued: boolean;
-}
+export type UseLyricsOptionResult = LyricsOptionUsedResponse;
 
 export const lyricsOptionsKey = (songId: string) =>
   ["lyrics", songId, "options"] as const;

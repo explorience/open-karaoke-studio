@@ -148,6 +148,51 @@ def test_late_lyrics_are_shifted_onto_the_vocals_and_keep_their_word_timings(tas
     task_env.complete_job.assert_called_once()
 
 
+def _sweep_that_asks(*_args, should_stop, **_kwargs):
+    from app.services.lyrics_offset import SweepInterrupted
+
+    if should_stop():
+        raise SweepInterrupted()
+    return None
+
+
+def test_the_sweep_makes_way_for_a_song_waiting_for_lyrics(task_env):
+    task_env.sweep.side_effect = _sweep_that_asks
+
+    with (
+        patch(
+            "app.jobs.lyrics_dispatch.someone_is_waiting_for_lyrics", return_value=True
+        ),
+        patch("app.jobs.lyrics_dispatch.enqueue_song_alignment") as enqueue,
+    ):
+        result = align_song_lyrics(SONG_ID)
+
+    assert result["status"] == "made_way"
+    assert enqueue.call_args.kwargs["background"] is True
+    assert task_env.song.synced_lyrics == LATE_LRC
+    task_env.transcribe.assert_not_called()
+
+
+def test_the_sweep_stops_when_someone_picks_other_lyrics(task_env):
+    task_env.sweep.side_effect = _sweep_that_asks
+
+    with (
+        patch(
+            "app.jobs.lyrics_dispatch.someone_is_waiting_for_lyrics", return_value=False
+        ),
+        patch(
+            "app.jobs.lyrics_tasks._lyrics_changed_since",
+            side_effect=[False, True, True],
+        ),
+        patch("app.jobs.lyrics_tasks._queue_fresh_run") as fresh_run,
+    ):
+        result = align_song_lyrics(SONG_ID)
+
+    assert result["status"] == "superseded"
+    fresh_run.assert_called_once()
+    task_env.transcribe.assert_not_called()
+
+
 def test_small_sweep_gain_leaves_the_lyrics_alone_and_falls_back_to_asr(task_env):
     task_env.sweep.return_value = _sweep(shift=-0.5, score=0.13, baseline_score=0.12)
 

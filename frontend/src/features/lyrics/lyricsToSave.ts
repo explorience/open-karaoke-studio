@@ -1,4 +1,4 @@
-import type { Song } from "@/types/Song";
+import type { SongDetail } from "@/types/Song";
 
 /**
  * Both halves of a song's lyrics, for a save that replaces them.
@@ -9,7 +9,7 @@ import type { Song } from "@/types/Song";
 export function lyricsToSave({
   plainLyrics,
   syncedLyrics,
-}: Pick<Song, "plainLyrics" | "syncedLyrics">) {
+}: Partial<Pick<SongDetail, "plainLyrics" | "syncedLyrics">>) {
   return { plainLyrics: plainLyrics ?? "", syncedLyrics: syncedLyrics ?? "" };
 }
 

@@ -87,7 +87,15 @@ export const SongManagementDialog: React.FC<SongManagementDialogProps> = ({
                 value="lyrics"
                 className="mt-0 data-[state=inactive]:hidden"
               >
-                <LyricsTab song={currentSong} />
+                {/* The list's song has no lyrics text, and the tab keeps what
+                    it starts with in its edit boxes. */}
+                {liveSong ? (
+                  <LyricsTab song={liveSong} />
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Loading lyrics…
+                  </p>
+                )}
               </TabsContent>
               <TabsContent
                 value="actions"

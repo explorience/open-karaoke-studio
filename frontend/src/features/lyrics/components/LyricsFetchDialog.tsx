@@ -17,16 +17,7 @@ import { LyricsResults } from "./LyricsResults";
 import { useLyricsSearch } from "@/hooks/api/useLyrics";
 import type { LyricsOption, LyricsProvider } from "@/hooks/api/useLyrics";
 
-export interface LyricsResult {
-  id?: string;
-  plainLyrics?: string;
-  syncedLyrics?: string;
-  trackName?: string;
-  artistName?: string;
-  albumName?: string;
-  duration?: number;
-  source?: string;
-}
+export type LyricsResult = LyricsOption;
 
 export interface LyricsFetchDialogProps {
   /** Whether the dialog is open */
@@ -92,6 +83,8 @@ export const LyricsFetchDialog: React.FC<LyricsFetchDialogProps> = ({
         });
       }, 100);
     }
+    // Runs once per opening, not again when the song's data is refetched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, song?.id]);
 
   // Handle manual provider change - triggered directly by button click, not via useEffect
@@ -177,18 +170,7 @@ export const LyricsFetchDialog: React.FC<LyricsFetchDialogProps> = ({
 
   const handleLyricsConfirm = () => {
     if (selectedLyrics && onLyricsSelected) {
-      // Convert LyricsOption to LyricsResult format
-      const lyricsResult: LyricsResult = {
-        id: selectedLyrics.id,
-        plainLyrics: selectedLyrics.plainLyrics,
-        syncedLyrics: selectedLyrics.syncedLyrics,
-        trackName: selectedLyrics.trackName,
-        artistName: selectedLyrics.artistName,
-        albumName: selectedLyrics.albumName,
-        duration: selectedLyrics.duration,
-        source: selectedLyrics.source,
-      };
-      onLyricsSelected(lyricsResult);
+      onLyricsSelected(selectedLyrics);
     }
     handleClose();
   };

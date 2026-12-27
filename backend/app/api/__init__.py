@@ -20,6 +20,7 @@ from .sessions import router as sessions_router
 from .songs import router as songs_router
 from .users import router as users_router
 from .youtube import router as youtube_router
+from .youtube_account import router as youtube_account_router
 from .youtube_music import router as youtube_music_router
 
 __all__ = [
@@ -34,6 +35,7 @@ __all__ = [
     "sessions_router",
     "queue_router",
     "youtube_router",
+    "youtube_account_router",
     "youtube_music_router",
     "lyrics_router",
     "users_router",

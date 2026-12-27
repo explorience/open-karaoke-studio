@@ -156,10 +156,10 @@ export const useLyricsFixes = () => {
   );
 
   const report = useCallback(
-    (kind: LyricsReportKind) => {
+    (kind: LyricsReportKind, wrongOptionIds?: number[]) => {
       if (!songId) return;
       reportLyrics.mutate(
-        { songId, kind },
+        { songId, kind, wrongOptionIds },
         {
           onSuccess: () => {
             setReported((previous) => new Set(previous).add(kind));

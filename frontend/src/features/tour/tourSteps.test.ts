@@ -7,6 +7,7 @@ import {
   fallbackReason,
   nextStep,
   pickFallbackSong,
+  type FallbackCandidate,
   progressSignature,
   STALL_MS,
   type FallbackInputs,
@@ -272,11 +273,11 @@ describe("progressSignature", () => {
 });
 
 describe("pickFallbackSong", () => {
-  const songs = [
+  const songs: FallbackCandidate[] = [
     { id: "a", status: "processed" },
-    { id: "b", status: "processed", syncedLyrics: "[00:01.00] hi" },
-    { id: "c", status: "error", syncedLyrics: "[00:01.00] hi" },
-    { id: "d", status: "processed", syncedLyrics: "[00:01.00] hey" },
+    { id: "b", status: "processed", lyricsType: "synced" },
+    { id: "c", status: "error", lyricsType: "synced" },
+    { id: "d", status: "processed", lyricsType: "synced" },
   ];
 
   it("prefers playable songs with timed lyrics", () => {

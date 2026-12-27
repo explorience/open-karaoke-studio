@@ -1,19 +1,18 @@
 # backend/app/services/youtube_service.py
 import logging
-import os
 import re
-import shutil
-import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import yt_dlp
 from yt_dlp.utils import DownloadError
 
 from app.exceptions import ServiceError, ValidationError
 
+from . import youtube_account
 from .file_service import FileService
 from .interfaces.file_service import FileServiceInterface
 from .interfaces.youtube_service import YouTubeServiceInterface
@@ -23,6 +22,13 @@ logger = logging.getLogger(__name__)
 # How YouTube opens the description of an album track it made from a label's
 # delivery (the "Artist - Topic" channels).
 _ALBUM_TRACK_DESCRIPTION = "Provided to YouTube by"
+
+# Seconds to wait before each new try when YouTube refuses an audio stream.
+_REFUSED_AUDIO_WAITS = (2, 5)
+
+# Keeps yt-dlp on the one player that needs no JavaScript, which gives the
+# audio-only streams without running deno. Only age-restricted videos need more.
+_NO_JS_RUNTIME: dict[str, Any] = {"js_runtimes": {}}
 
 
 def is_audio_only_download(info: dict[str, Any]) -> bool:
@@ -57,37 +63,35 @@ class YouTubeService(YouTubeServiceInterface):
     def __init__(self, file_service: FileServiceInterface = FileService()):
         self.file_service = file_service
 
-    def _cookie_opts(self) -> "tuple[dict[str, str], Optional[str]]":
-        """Return yt-dlp opts for a configured cookie file, plus the temp
-        copy's path (to be unlinked by the caller) if one was made.
+    @staticmethod
+    def _past_age_check(
+        run: Callable[[dict[str, Any]], dict[str, Any]], ydl_opts: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Run yt-dlp without an account; if YouTube asks to confirm the
+        viewer's age, run it once more as the linked account.
 
-        We copy the configured cookie file to a fresh temp file per call
-        rather than pointing yt-dlp at it directly: yt-dlp writes the
-        cookiejar back to `cookiefile` on `__exit__` from every call, so a
-        shared file would be a concurrent-write hazard across the API and
-        Celery worker processes (and would fail outright if the source is
-        mounted read-only). The trade-off is that cookies never auto-refresh
-        — re-export the source file when it expires.
+        The second run also turns on the JavaScript runtime, which the
+        signed-in players need. With no account linked it is still worth it:
+        yt-dlp can then open age-restricted videos that allow embedding.
         """
-        cookie_path = os.environ.get("YTDLP_COOKIES_FILE")
-        if not cookie_path:
-            return {}, None
-        source = Path(cookie_path)
-        if not source.is_file() or not os.access(source, os.R_OK):
-            logger.warning(
-                "YTDLP_COOKIES_FILE is set but not a readable file; "
-                "continuing without cookies."
-            )
-            return {}, None
         try:
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".txt") as tmp:
-                tmp_path = tmp.name
-            shutil.copy2(source, tmp_path)
-        except OSError as e:
-            logger.warning("Failed to stage cookie file, continuing without: %s", e)
-            return {}, None
-        logger.debug("Using configured cookie file for yt-dlp request")
-        return {"cookiefile": tmp_path}, tmp_path
+            return run({**ydl_opts, **_NO_JS_RUNTIME})
+        except DownloadError as e:
+            if not youtube_account.is_age_check(e):
+                raise
+
+        ydl_opts = {**ydl_opts, "js_runtimes": youtube_account.ACCOUNT_JS_RUNTIMES}
+        with youtube_account.account_sign_in() as account:
+            if account is None:
+                logger.info("Age-restricted video and no YouTube account is linked")
+                return run(ydl_opts)
+            logger.info("Age-restricted video; trying the linked YouTube account")
+            try:
+                return run({**ydl_opts, "cookiefile": str(account.cookie_file)})
+            except DownloadError as e:
+                if youtube_account.is_age_check(e):
+                    account.record_refused()
+                raise
 
     def search_videos(self, query: str, max_results: int = 10) -> list[dict[str, Any]]:
         """Search YouTube for videos matching the query"""
@@ -101,6 +105,7 @@ class YouTubeService(YouTubeServiceInterface):
                 "noplaylist": True,
                 # yt-dlp's own choice of player clients: forcing android/web
                 # returns no audio-only formats.
+                **_NO_JS_RUNTIME,
             }
 
             search_term = f"ytsearch{max_results}:{query}"
@@ -148,6 +153,50 @@ class YouTubeService(YouTubeServiceInterface):
             raise ServiceError(f"Could not download video info from {url}")
         return dict(info)
 
+    def _download_audio(
+        self, ydl_opts: dict[str, Any], url: str, song_dir: Path
+    ) -> dict[str, Any]:
+        """Download the audio, getting past YouTube's passing refusals.
+
+        YouTube sometimes lists an audio-only stream and then refuses it (HTTP
+        403). Each try asks YouTube for new links, and those usually work. If
+        they don't, the combined video file is the last resort; many videos
+        don't offer one, and then the refusal is the error worth reporting.
+        """
+        waits = iter(_REFUSED_AUDIO_WAITS)
+        while True:
+            try:
+                return self._download_with(ydl_opts, url)
+            except DownloadError as e:
+                if youtube_account.is_age_check(e):
+                    # The combined file is behind the same age check.
+                    raise
+                audio_error = e
+            for partial in song_dir.glob("original.*.part"):
+                partial.unlink(missing_ok=True)
+            wait = next(waits, None) if "HTTP Error 403" in str(audio_error) else None
+            if wait is None:
+                break
+            logger.warning(
+                "YouTube refused the audio for %s (%s); trying new links in %ss",
+                url,
+                audio_error,
+                wait,
+            )
+            time.sleep(wait)
+
+        logger.warning(
+            "Audio-only download of %s failed (%s); trying the combined video file",
+            url,
+            audio_error,
+        )
+        try:
+            return self._download_with({**ydl_opts, "format": "best"}, url)
+        except DownloadError as e:
+            if "Requested format is not available" in str(e):
+                raise audio_error from e
+            raise
+
     def download_video(
         self,
         video_id_or_url: str,
@@ -187,7 +236,6 @@ class YouTubeService(YouTubeServiceInterface):
             song_dir = into or self.file_service.get_song_directory(song_id)
             outtmpl = str(song_dir / "original.%(ext)s")
 
-            cookie_opts, cookie_tmp_path = self._cookie_opts()
             ydl_opts = {
                 # Audio-only streams (251 Opus, 140 AAC) carry the real audio.
                 # Combined audio+video files top out at 360p with ~96 kbps AAC.
@@ -206,28 +254,11 @@ class YouTubeService(YouTubeServiceInterface):
                 "noplaylist": True,
                 # yt-dlp's own choice of player clients: forcing android/web
                 # returns no audio-only formats.
-                **cookie_opts,
             }
 
-            # Download video. YouTube sometimes lists an audio-only stream and
-            # then refuses it (HTTP 403) while the combined file still works,
-            # so a failed audio-only download tries that before giving up.
-            try:
-                try:
-                    info = self._download_with(ydl_opts, url)
-                except DownloadError as e:
-                    logger.warning(
-                        "Audio-only download of %s failed (%s); trying the "
-                        "combined video file",
-                        video_id,
-                        e,
-                    )
-                    for partial in song_dir.glob("original.*.part"):
-                        partial.unlink(missing_ok=True)
-                    info = self._download_with({**ydl_opts, "format": "best"}, url)
-            finally:
-                if cookie_tmp_path:
-                    Path(cookie_tmp_path).unlink(missing_ok=True)
+            info = self._past_age_check(
+                lambda opts: self._download_audio(opts, url, song_dir), ydl_opts
+            )
 
             # Verify download completed
             # Check for the actual file path created by yt-dlp first
@@ -322,35 +353,40 @@ class YouTubeService(YouTubeServiceInterface):
             else:
                 url = video_id_or_url
 
-            cookie_opts, cookie_tmp_path = self._cookie_opts()
             ydl_opts = {
                 "quiet": True,
                 "no_warnings": True,
-                **cookie_opts,
             }
 
-            try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(url, download=False)
-                    return info
-            finally:
-                if cookie_tmp_path:
-                    Path(cookie_tmp_path).unlink(missing_ok=True)
+            def extract(opts: dict[str, Any]) -> dict[str, Any]:
+                with yt_dlp.YoutubeDL(opts) as ydl:  # type: ignore[arg-type]
+                    return ydl.extract_info(url, download=False)  # type: ignore[return-value]
+
+            return self._past_age_check(extract, ydl_opts)
 
         except Exception as e:
             logger.error("Failed to extract video info for %s: %s", video_id_or_url, e)
             raise ServiceError(f"Failed to extract video information: {e}")
 
-    def get_audio_preview_url(self, video_id: str) -> str:
-        """Extract a direct audio stream URL for preview (no download)."""
+    def get_audio_preview_url(self, video_id: str, prefer_m4a: bool = False) -> str:
+        """Extract a direct audio stream URL for preview (no download).
+
+        `prefer_m4a` asks for AAC first, for players that can't decode WebM
+        (the iPhone's native one).
+        """
         try:
             url = f"https://www.youtube.com/watch?v={video_id}"
             ydl_opts = {
-                "format": "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
+                "format": (
+                    "bestaudio[ext=m4a]/bestaudio"
+                    if prefer_m4a
+                    else "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio"
+                ),
                 "quiet": True,
                 "no_warnings": True,
                 # yt-dlp's own choice of player clients: forcing android/web
                 # stopped returning any audio-only formats (2026-10).
+                **_NO_JS_RUNTIME,
             }
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
@@ -524,7 +560,6 @@ class YouTubeService(YouTubeServiceInterface):
         self, video_info: "dict[str, Any]"
     ) -> "dict[str, Any]":
         """Extract metadata from YouTube video info and return as dict for SongRepository.create or SongRepository.update()"""
-        from app.utils.metadata import filter_youtube_metadata_for_storage
 
         # Extract channel ID with fallback to uploader_id
         channel_id = video_info.get("channel_id") or video_info.get("uploader_id")

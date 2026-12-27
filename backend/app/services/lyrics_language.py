@@ -1,7 +1,6 @@
 """Which language a song is sung in, for picking the alignment and ASR models."""
 
 import logging
-import os
 import re
 from pathlib import Path
 from time import perf_counter

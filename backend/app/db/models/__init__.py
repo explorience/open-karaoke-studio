@@ -21,6 +21,7 @@ from .session import KaraokeSession, SessionDevice, SessionPlaybackState
 from .song import DbSong
 from .song_artist import DbSongArtist
 from .user import User
+from .youtube_account import YouTubeAccount
 
 # Make all models available when importing from this package
 __all__ = [
@@ -50,4 +51,5 @@ __all__ = [
     "DbSong",
     "DbSongArtist",
     "User",
+    "YouTubeAccount",
 ]

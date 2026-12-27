@@ -10,11 +10,13 @@ a fresh session with a new code.
 import uuid
 from datetime import timedelta
 
+import pytest
 from tests.api.conftest import _get_mock_user
 
 from app.api.dependencies import get_current_user
 from app.api.sessions import purge_stale_sessions
 from app.db.models import (
+    DbSong,
     HostSettings,
     KaraokeQueueItem,
     KaraokeSession,
@@ -23,6 +25,8 @@ from app.db.models import (
 )
 from app.services.session_service import deactivate_session
 from app.utils.clock import utc_now
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
 
 HOST_USER_ID = 1
 
@@ -38,6 +42,8 @@ def _make_session(db, session_id="AAAA", host_user_id=HOST_USER_ID, is_active=Tr
         is_active=is_active,
     )
     db.add(session)
+    if db.get(DbSong, "test-song-123") is None:
+        db.add(DbSong(id="test-song-123", title="Test Song", artist="Test Artist"))
     db.add(
         SessionDevice(
             session_id=session_id,

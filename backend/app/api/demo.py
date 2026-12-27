@@ -14,7 +14,6 @@ See app.services.demo_service.
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -24,6 +23,7 @@ from app.api.dependencies import (
 )
 from app.api.users import LoginResponse
 from app.limiter import limiter
+from app.schemas.base import ApiModel
 from app.services.auth_service import create_access_token
 from app.services.demo_service import (
     demo_enabled,
@@ -43,13 +43,13 @@ router = APIRouter(prefix="/api/demo", tags=["demo"])
 DEMO_START_RATE_LIMIT = "5/hour;12/day"
 
 
-class DemoStatusResponse(BaseModel):
+class DemoStatusResponse(ApiModel):
     """Whether the live demo is offered on this server."""
 
     enabled: bool
 
 
-class DemoQuotaResponse(BaseModel):
+class DemoQuotaResponse(ApiModel):
     """New songs a demo session can still add."""
 
     session_remaining: int

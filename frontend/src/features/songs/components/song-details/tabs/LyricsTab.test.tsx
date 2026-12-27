@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { LyricsResult } from "@/features/lyrics/components/LyricsFetchDialog";
-import type { Song } from "@/types/Song";
+import type { SongDetail } from "@/types/Song";
 import { LyricsTab } from "./LyricsTab";
 
 const mocks = vi.hoisted(() => ({
@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 
 it("keeps the words of a search result that only has timed lyrics", () => {
-  const song = { id: "s1", title: "Humming", artist: "Nobody" } as Song;
+  const song = { id: "s1", title: "Humming", artist: "Nobody" } as SongDetail;
   render(
     <QueryClientProvider client={new QueryClient()}>
       <LyricsTab song={song} />

@@ -8,7 +8,7 @@ Separates audio into vocals and instrumental using Demucs only.
 import logging
 import threading
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional
 
 from app.services.audio import separate_audio as demucs_separate_audio
 

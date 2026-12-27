@@ -39,6 +39,9 @@ def song_to_info(song: DbSong) -> SongInfo:
         coverArt=cover_art,
         syncedLyrics=song.synced_lyrics,
         plainLyrics=song.plain_lyrics,
+        status=song.status,
+        lyricsFromTranscript=bool(song.lyrics_from_transcript),
+        lyricsHandPicked=song.lyrics_hand_picked_at is not None,
     )
 
 

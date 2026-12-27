@@ -6,43 +6,13 @@ import { apiFetch } from "@/lib/apiFetch";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { jobsWebSocketService } from "../../services/jobsWebSocketService";
-import {
-  JOB_STEPS,
-  JobStep,
-  SongProcessingStatus,
-  SongStatus,
-} from "../../types/Song";
-
-interface JobData {
-  id: string;
-  song_id?: string;
-  progress?: number;
-  status: string;
-  status_message?: string;
-  error?: string;
-  notes?: string;
-  created_at?: string;
-  started_at?: string;
-  completed_at?: string;
-  filename?: string;
-  task_id?: string;
-  artist?: string;
-  title?: string;
-  engine_type?: string;
-  step?: string | null;
-  owner_tag?: string | null;
-}
-
-function parseStep(step: string | null | undefined): JobStep | null {
-  return (JOB_STEPS as readonly string[]).includes(step ?? "")
-    ? (step as JobStep)
-    : null;
-}
+import type { SongProcessingStatus, SongStatus } from "@/types/Song";
+import type { JobData } from "@/types/api.gen";
 
 /**
  * Maps backend job status to frontend SongStatus
  */
-function mapBackendStatus(backendStatus: string): SongStatus {
+function mapBackendStatus(backendStatus: JobData["status"]): SongStatus {
   switch (backendStatus) {
     case "pending":
       return "queued";
@@ -54,8 +24,6 @@ function mapBackendStatus(backendStatus: string): SongStatus {
     case "failed":
     case "cancelled":
       return "error";
-    default:
-      return "error";
   }
 }
 
@@ -66,15 +34,15 @@ function mapJobToProcessingStatus(job: JobData): SongProcessingStatus {
   return {
     id: job.id,
     song_id: job.song_id,
-    progress: job.progress || 0,
+    progress: job.progress,
     status: mapBackendStatus(job.status),
     rawStatus: job.status,
-    message: job.status_message || job.error || job.notes || undefined,
+    message: job.status_message || job.error,
     artist: job.artist,
     title: job.title,
     engineType: job.engine_type,
-    step: parseStep(job.step),
-    ownerTag: job.owner_tag ?? null,
+    step: job.step,
+    ownerTag: job.owner_tag,
     createdAt: job.created_at,
   };
 }

@@ -4,8 +4,16 @@
  */
 
 import { createLogger } from "@/lib/logger";
+import { socketUrl } from "@/lib/socketUrl";
 import { useAuthStore } from "@/stores/authStore";
 import { useSessionStore } from "@/stores/sessionStore";
+import type {
+  JobData,
+  JobMessage,
+  JobsClientMessage,
+  JobsListMessage,
+  JobsServerMessage,
+} from "@/types/api.gen";
 
 const logger = createLogger("websocket:jobs");
 
@@ -37,30 +45,9 @@ function sameCredentials(a: JobsCredentials, b: JobsCredentials) {
   );
 }
 
-interface JobData {
-  id: string;
-  progress?: number;
-  status: string;
-  error?: string;
-  notes?: string;
-  created_at?: string;
-  started_at?: string;
-  completed_at?: string;
-  filename?: string;
-  task_id?: string;
-  artist?: string;
-  title?: string;
-  step?: string | null;
-  owner_tag?: string | null;
-}
-
-interface JobsWebSocketEvents {
-  job_created: (data: JobData) => void;
-  job_updated: (data: JobData) => void;
-  job_completed: (data: JobData) => void;
-  job_failed: (data: JobData) => void;
-  job_cancelled: (data: JobData) => void;
-  jobs_list: (data: { jobs: JobData[] }) => void;
+interface JobsWebSocketEvents
+  extends Record<JobMessage["type"], (data: JobData) => void> {
+  jobs_list: (data: Pick<JobsListMessage, "jobs">) => void;
 }
 
 class JobsWebSocketService {
@@ -112,32 +99,10 @@ class JobsWebSocketService {
     }
 
     try {
-      // Use the WebSocket URL that goes through Vite proxy in development
-      // or directly to FastAPI in production
-      let socketUrl: string;
+      const url = socketUrl("/ws/jobs");
+      logger.debug("Attempting to connect to FastAPI WebSocket at:", url);
 
-      if (import.meta.env.DEV) {
-        // Development mode - use the current host to leverage Vite proxy (/ws -> localhost:5124)
-        socketUrl = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws/jobs`;
-        logger.debug(
-          "Development mode - using Vite proxy for WebSocket:",
-          socketUrl,
-        );
-      } else {
-        // Production mode - use FastAPI WebSocket directly
-        const backendUrl =
-          import.meta.env.VITE_BACKEND_URL ||
-          `${window.location.protocol}//${window.location.host}`;
-        socketUrl = `${backendUrl.replace("http", "ws")}/ws/jobs`;
-        logger.debug(
-          "Production mode - using direct FastAPI WebSocket:",
-          socketUrl,
-        );
-      }
-
-      logger.debug("Attempting to connect to FastAPI WebSocket at:", socketUrl);
-
-      this.websocket = new WebSocket(socketUrl);
+      this.websocket = new WebSocket(url);
       this.setupEventHandlers();
     } catch (error) {
       logger.error("Failed to initialize WebSocket connection:", error);
@@ -196,7 +161,7 @@ class JobsWebSocketService {
 
     this.websocket.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data);
+        const data: JobsServerMessage = JSON.parse(event.data);
         logger.debug("FastAPI WebSocket received:", data);
 
         switch (data.type) {
@@ -218,28 +183,12 @@ class JobsWebSocketService {
             break;
 
           case "job_created":
-            logger.debug("Received job_created event:", data.job);
-            this.emit("job_created", data.job);
-            break;
-
           case "job_updated":
-            logger.debug("Received job_updated event:", data.job);
-            this.emit("job_updated", data.job);
-            break;
-
           case "job_completed":
-            logger.debug("Received job_completed event:", data.job);
-            this.emit("job_completed", data.job);
-            break;
-
           case "job_failed":
-            logger.debug("Received job_failed event:", data.job);
-            this.emit("job_failed", data.job);
-            break;
-
           case "job_cancelled":
-            logger.debug("Received job_cancelled event:", data.job);
-            this.emit("job_cancelled", data.job);
+            logger.debug(`Received ${data.type} event:`, data.job);
+            this.emit(data.type, data.job);
             break;
 
           case "error":
@@ -247,7 +196,7 @@ class JobsWebSocketService {
             break;
 
           default:
-            logger.debug("Unknown message type:", data.type);
+            logger.debug("Unknown message:", data);
         }
       } catch (error) {
         logger.error("Error parsing FastAPI WebSocket message:", error);
@@ -273,7 +222,7 @@ class JobsWebSocketService {
     }, delay);
   }
 
-  private send(message: Record<string, unknown>) {
+  private send(message: JobsClientMessage) {
     if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
       this.websocket.send(JSON.stringify(message));
     } else {

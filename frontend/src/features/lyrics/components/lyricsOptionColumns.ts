@@ -29,11 +29,7 @@ const SAME_LYRICS = 0.7;
 const ON_SCREEN = "On screen now";
 
 const kindNote = (option: LyricsOption) =>
-  option.kind === "plain"
-    ? "No timing yet: gets timed when you pick it"
-    : option.timed
-      ? undefined
-      : "Gets lined up with the singing when you pick it";
+  option.kind === "plain" || !option.timed ? "Not synced yet" : undefined;
 
 /** The LRC a pick without a chosen timing would show. */
 const bestLrc = (option: LyricsOption) => option.shiftedLrc ?? option.lrc;

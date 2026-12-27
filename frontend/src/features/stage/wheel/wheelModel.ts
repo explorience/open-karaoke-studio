@@ -11,7 +11,7 @@
  */
 
 import type { Artist } from "@/hooks/api/useArtists";
-import type { Song } from "@/types/Song";
+import type { Song, LyricsType } from "@/types/Song";
 import type { ArtSource } from "./WheelArtwork";
 
 /** Every letter, always, so the column's geometry never shifts. */
@@ -407,15 +407,10 @@ export function songByline(song: Pick<Song, "artist" | "artists">): string {
     : song.artist;
 }
 
-export type LyricsKind = "word-synced" | "synced" | "plain" | "none";
+export type LyricsKind = LyricsType | "none";
 
-export function lyricsKind(
-  song: Pick<Song, "wordSyncedLyrics" | "syncedLyrics" | "plainLyrics">,
-): LyricsKind {
-  if (song.wordSyncedLyrics) return "word-synced";
-  if (song.syncedLyrics) return "synced";
-  if (song.plainLyrics) return "plain";
-  return "none";
+export function lyricsKind(song: Pick<Song, "lyricsType">): LyricsKind {
+  return song.lyricsType ?? "none";
 }
 
 /** "G3–D4", or null unless both ends are known. */

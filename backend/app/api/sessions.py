@@ -30,7 +30,8 @@ from app.api.dependencies import (
 )
 from app.db.models import KaraokeSession, SessionDevice, SessionPerformer, User
 from app.limiter import limiter
-from app.schemas import SongResponse
+from app.schemas.base import ApiModel
+from app.schemas.song import SongSummary
 from app.services import turn_service
 from app.services.demo_service import DEMO_SESSION_ENDED_DETAIL, is_demo_session
 from app.services.roster_service import (
@@ -38,7 +39,8 @@ from app.services.roster_service import (
     resolve_or_create_performer_verbose,
     singer_history,
 )
-from app.services.session_service import deactivate_session
+from app.services.session_service import deactivate_session, find_host_session
+from app.services.turn_log import log_turn, up_next_id
 from app.services.turn_service import compute_turn
 from app.utils.clock import utc_now
 from app.utils.owner_tag import session_owner_tag
@@ -55,7 +57,10 @@ router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 # ============================================================================
 
 
-class DeviceInfo(BaseModel):
+QueueOrderMode = Literal["append", "rotation"]
+
+
+class DeviceInfo(ApiModel):
     """Connected device information"""
 
     device_id: str
@@ -65,7 +70,7 @@ class DeviceInfo(BaseModel):
     display_name: Optional[str] = None
 
 
-class SessionResponse(BaseModel):
+class SessionResponse(ApiModel):
     """Response model for session operations"""
 
     session_id: str
@@ -78,10 +83,10 @@ class SessionResponse(BaseModel):
     created_at: str
     expires_at: str
     is_active: bool
-    queue_order_mode: str
-    # Hosted by a demo pool account. Phones read it to send a guest straight
-    # to adding a song, which the guided tour waits on.
+    queue_order_mode: QueueOrderMode
     is_demo: bool
+    """Hosted by a demo pool account. Phones read it to send a guest straight to adding
+    a song, which the guided tour waits on."""
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -109,7 +114,7 @@ class SessionCreateRequest(BaseModel):
     performer_names: Optional[List[str]] = Field(
         None, description="Pre-seed the roster"
     )
-    queue_order_mode: Optional[Literal["append", "rotation"]] = Field(
+    queue_order_mode: Optional[QueueOrderMode] = Field(
         None,
         description="Override tonight's rotation mode; unset keeps the column default (rotation)",
     )
@@ -148,7 +153,7 @@ class SessionJoinByIdRequest(BaseModel):
     display_name: Optional[str] = Field(None, description="Display name for the user")
 
 
-class SessionValidationResponse(BaseModel):
+class SessionValidationResponse(ApiModel):
     """Response model for session validation"""
 
     valid: bool
@@ -160,13 +165,13 @@ class SessionValidationResponse(BaseModel):
     error: Optional[str] = None
 
 
-class SessionLeaveResponse(BaseModel):
+class SessionLeaveResponse(ApiModel):
     """Response model for leaving a session"""
 
     message: str
 
 
-class PerformerResponse(BaseModel):
+class PerformerResponse(ApiModel):
     """Response model for a roster entry"""
 
     id: int
@@ -175,10 +180,10 @@ class PerformerResponse(BaseModel):
     is_active: bool
 
 
-class SungSongResponse(BaseModel):
+class SungSongResponse(ApiModel):
     """One song from a performer's history, with how often and when last."""
 
-    song: SongResponse
+    song: SongSummary
     times_sung: int
     last_sung_at: str
 
@@ -232,10 +237,10 @@ class QueueOrderModeUpdateRequest(BaseModel):
     mode: str = Field(..., description="'append' or 'rotation'")
 
 
-class QueueOrderModeResponse(BaseModel):
+class QueueOrderModeResponse(ApiModel):
     """Response model for the current queue ordering mode"""
 
-    queue_order_mode: str
+    queue_order_mode: QueueOrderMode
 
 
 # ============================================================================
@@ -366,18 +371,7 @@ def get_my_session(
     """
     Get the host's current active session, or null if none exists.
     """
-    # Same shape as get_or_create_my_session: filter expiry in SQL and take the newest,
-    # so a stale row cannot mask a live session and make this report "no session".
-    session = (
-        db.query(KaraokeSession)
-        .filter(
-            KaraokeSession.host_user_id == current_user.id,
-            KaraokeSession.is_active.is_(True),
-            KaraokeSession.expires_at > utc_now(),
-        )
-        .order_by(KaraokeSession.created_at.desc())
-        .first()
-    )
+    session = find_host_session(db, current_user.id)
 
     if not session:
         return None
@@ -746,6 +740,16 @@ def create_session(
     raise HTTPException(status_code=500, detail="Failed to create session")
 
 
+def _announce_join(
+    manager: SessionConnectionManager, session_id: str, name: str
+) -> None:
+    """A phone joined under a name, which puts it in the rotation: the TV's
+    "Who's here" list (roster_updated) and its ribbon and turn (queue_updated)
+    both change."""
+    from_thread.run(broadcast_roster_update, manager, session_id, name.strip())
+    from_thread.run(broadcast_queue_update, manager, session_id)
+
+
 @router.post("/join-by-code", response_model=SessionResponse)
 @limiter.limit("10/minute")
 def join_session_by_code(
@@ -753,6 +757,7 @@ def join_session_by_code(
     join_data: SessionJoinByCodeRequest,
     user_agent: Optional[str] = Header(None),
     db: Session = Depends(get_db),
+    manager: SessionConnectionManager = Depends(get_session_manager),
 ):
     """
     Join a session using a 4-character display code.
@@ -803,12 +808,15 @@ def join_session_by_code(
 
     db.commit()
 
+    if display_name:
+        _announce_join(manager, session.session_id, display_name)
+
     # Get all active devices in the session
     active_devices = (
         db.query(SessionDevice)
         .filter(
             SessionDevice.session_id == session.session_id,
-            SessionDevice.is_active == True,
+            SessionDevice.is_active.is_(True),
         )
         .all()
     )
@@ -854,6 +862,7 @@ def join_session_by_id(
     join_data: SessionJoinByIdRequest,
     user_agent: Optional[str] = Header(None),
     db: Session = Depends(get_db),
+    manager: SessionConnectionManager = Depends(get_session_manager),
 ):
     """
     Join a session using the session ID.
@@ -873,7 +882,7 @@ def join_session_by_id(
         db.query(KaraokeSession)
         .filter(
             KaraokeSession.session_id == session_id,
-            KaraokeSession.is_active == True,
+            KaraokeSession.is_active.is_(True),
         )
         .first()
     )
@@ -893,7 +902,7 @@ def join_session_by_id(
         .filter(
             SessionDevice.session_id == session.session_id,
             SessionDevice.device_id == client_host,
-            SessionDevice.is_active == True,
+            SessionDevice.is_active.is_(True),
         )
         .first()
     )
@@ -918,12 +927,15 @@ def join_session_by_id(
 
     db.commit()
 
+    if display_name:
+        _announce_join(manager, session.session_id, display_name)
+
     # Get all active devices in the session
     active_devices = (
         db.query(SessionDevice)
         .filter(
             SessionDevice.session_id == session.session_id,
-            SessionDevice.is_active == True,
+            SessionDevice.is_active.is_(True),
         )
         .all()
     )
@@ -981,7 +993,7 @@ def get_session_info(
         db.query(KaraokeSession)
         .filter(
             KaraokeSession.session_id == session_id,
-            KaraokeSession.is_active == True,
+            KaraokeSession.is_active.is_(True),
         )
         .first()
     )
@@ -1005,7 +1017,7 @@ def get_session_info(
         db.query(SessionDevice)
         .filter(
             SessionDevice.session_id == session.session_id,
-            SessionDevice.is_active == True,
+            SessionDevice.is_active.is_(True),
         )
         .all()
     )
@@ -1228,7 +1240,7 @@ def get_performer_history(
 
     return [
         SungSongResponse(
-            song=SongResponse.model_validate(sung.song.to_dict()),
+            song=SongSummary.model_validate(sung.song.to_summary_dict()),
             times_sung=sung.times_sung,
             # Stored as naive UTC; say so, or a browser reads it as local time.
             last_sung_at=sung.last_sung_at.replace(tzinfo=timezone.utc).isoformat(),
@@ -1331,6 +1343,13 @@ def skip_turn(
     skipped = turn.performer
     turn_service.skip(db, session, turn)
     db.commit()
+    log_turn(
+        db,
+        session_id,
+        f"{skipped.name}'s turn skipped",
+        skipped.id,
+        up_next_id(db, session_id),
+    )
 
     from_thread.run(broadcast_queue_update, manager, session_id)
     return _performer_response(skipped)
@@ -1379,6 +1398,13 @@ def insert_performer_at_turn(
 
     turn_service.insert_at_turn(db, session, performer)
     db.commit()
+    log_turn(
+        db,
+        session_id,
+        f"{performer.name} added at the turn",
+        turn.performer.id if turn.performer else None,
+        up_next_id(db, session_id),
+    )
 
     if created:
         from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
@@ -1413,6 +1439,13 @@ def remove_performer(
     db.commit()
 
     holder = compute_turn(db, session_id).performer
+    log_turn(
+        db,
+        session_id,
+        f"{performer.name} removed from the rotation",
+        turn.performer.id if turn.performer else None,
+        holder.id if holder else None,
+    )
     # The roster lists active performers only, so pickers need to hear about it.
     from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
     from_thread.run(broadcast_queue_update, manager, session_id)
@@ -1447,6 +1480,13 @@ def restore_performer(
     )
     turn_service.restore(session, performer, point_back)
     db.commit()
+    log_turn(
+        db,
+        session_id,
+        f"undo: {performer.name} back in the rotation",
+        holder.id if holder else None,
+        up_next_id(db, session_id),
+    )
 
     from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
     from_thread.run(broadcast_queue_update, manager, session_id)

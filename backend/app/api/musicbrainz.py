@@ -7,13 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.dependencies import get_current_user
 from app.db.models.user import User
+from app.schemas.library import MusicBrainzSearchResponse
 from app.services.musicbrainz_service import search_recordings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/musicbrainz", tags=["musicbrainz"])
 
 
-@router.get("/search")
+@router.get("/search", response_model=MusicBrainzSearchResponse)
 def musicbrainz_search(
     query: str = Query(..., min_length=1, description="Free-text search query"),
     limit: int = Query(10, ge=1, le=25),

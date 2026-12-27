@@ -1,5 +1,9 @@
 """Tests for performance history endpoint."""
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("mock_user_row")
+
 
 class TestPerformanceHistoryEndpoint:
     def test_get_performance_history_returns_ok(self, client):
@@ -39,10 +43,13 @@ class TestAllPerformances:
     def _seed(self, db):
         from datetime import timedelta
 
-        from app.db.models import DbSong, KaraokeSession, PerformanceHistory
+        from app.db.models import DbSong, KaraokeSession, PerformanceHistory, User
         from app.utils.clock import utc_now
 
         now = utc_now()
+        # The mock user is id 1; this is the other host.
+        db.add(User(id=2, username="other-host", is_host=True))
+        db.commit()
         for code, host in (("AAAA", 1), ("BBBB", 2)):
             db.add(
                 KaraokeSession(

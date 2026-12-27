@@ -22,6 +22,7 @@ from app.api.dependencies import (
     require_session_member,
 )
 from app.db.models import KaraokeSession, SessionDevice, User
+from app.schemas.ws import JobsAuthenticateMessage
 from app.services.auth_service import ALGORITHM, _get_secret_key, create_access_token
 from app.utils.clock import utc_now
 from app.ws.jobs import _credentials_valid
@@ -277,18 +278,22 @@ class TestEnsureSessionAccess:
         assert _status(exc_info) == 403
 
 
+def _authenticate(**credentials) -> JobsAuthenticateMessage:
+    return JobsAuthenticateMessage(type="authenticate", **credentials)
+
+
 class TestJobsSocketCredentials:
     """The /ws/jobs authenticate message takes the same credentials as REST."""
 
     def test_an_account_token_is_accepted(self, db):
         user = _user(db)
 
-        assert _credentials_valid({"token": create_access_token(user)})
+        assert _credentials_valid(_authenticate(token=create_access_token(user)))
 
     def test_a_session_member_is_accepted(self, db):
         _session_with_device(db)
 
-        assert _credentials_valid({"session_id": "ABCD", "device_id": "phone"})
+        assert _credentials_valid(_authenticate(session_id="ABCD", device_id="phone"))
 
     @pytest.mark.parametrize(
         "message",
@@ -304,7 +309,7 @@ class TestJobsSocketCredentials:
     def test_anything_else_is_refused(self, db, message):
         _session_with_device(db)
 
-        assert not _credentials_valid(message)
+        assert not _credentials_valid(_authenticate(**message))
 
     def test_a_deleted_users_token_is_refused(self, db):
         user = _user(db)
@@ -312,7 +317,7 @@ class TestJobsSocketCredentials:
         db.delete(user)
         db.commit()
 
-        assert not _credentials_valid({"token": token})
+        assert not _credentials_valid(_authenticate(token=token))
 
 
 def test_get_db_rolls_back_and_reraises_on_error():

@@ -339,7 +339,8 @@ const SCANS: {
 
 function describeScan(run: ScanRun | null, found: (n: number) => string) {
   if (!run) return "Never run";
-  const when = formatDay(run.finishedAt ?? run.createdAt);
+  const day = run.finishedAt ?? run.createdAt;
+  const when = day ? formatDay(day) : "";
   return run.issues === null
     ? `Last run ${when}`
     : `Last run ${when} · ${found(run.issues)}`;

@@ -30,6 +30,7 @@ import { MusicBrainzSearchPanel } from "@/features/songs/components/admin/panels
 import { UploadReplacePanel } from "@/features/songs/components/admin/panels/UploadReplacePanel";
 import { YouTubeMusicReplacePanel } from "@/features/songs/components/admin/panels/YouTubeMusicReplacePanel";
 import type { Song } from "@/types/Song";
+import type { SongUpdateRequest } from "@/types/api.gen";
 import type { SongBasics } from "./SongPanel";
 
 export type FixPanel =
@@ -245,7 +246,7 @@ export const LyricsFixButtons: React.FC<{
   const updateSong = useUpdateSong();
 
   const save = (
-    lyrics: Pick<Song, "plainLyrics" | "syncedLyrics">,
+    lyrics: Pick<SongUpdateRequest, "plainLyrics" | "syncedLyrics">,
     close: () => void,
   ) =>
     updateSong.mutate(

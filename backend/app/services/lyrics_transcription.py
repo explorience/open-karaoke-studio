@@ -1,18 +1,24 @@
 """ASR transcription helpers for generating fallback lyrics from vocals audio."""
 
+import gc
 import logging
 import re
 from datetime import datetime, timezone
+from itertools import pairwise
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Literal, TypedDict
 
+import numpy as np
+
+from app.services.audio import load_vocals
 from app.services.gpu_idle_cleanup import begin_gpu_activity, end_gpu_activity
-from app.services.gpu_memory import is_cuda_out_of_memory
+from app.services.gpu_memory import free_cached_gpu_memory, is_cuda_out_of_memory
 from app.services.lyrics_alignment import (
     _build_instrumental_intervals,
     _is_cuda_device,
     _resolve_alignment_device,
+    load_sung_vocals_16k,
 )
 from app.services.lyrics_line_fixes import format_lrc_timestamp
 from app.services.lyrics_line_split import split_words_into_lines
@@ -26,9 +32,35 @@ ASRProvider = Literal["whisperx", "qwen3"]
 # try others.
 DEFAULT_ASR_PROVIDER: ASRProvider = "whisperx"
 DEFAULT_WHISPER_MODEL = "small"  # faster-whisper size
+# On a GPU with room for it, this one transcribes: it mishears a third fewer
+# words. It peaks at up to 4.6 GB with 4 chunks at once (small: 2.8 GB with 16), and
+# would be slow on a CPU.
+GPU_WHISPER_MODEL = "large-v3-turbo"
+GPU_WHISPER_BATCH_SIZE = 4
+GPU_WHISPER_MIN_CARD_BYTES = 6 * 1024**3
+DEFAULT_BATCH_SIZE = 16
 DEFAULT_QWEN_MODEL = "Qwen/Qwen3-ASR-1.7B"
 QWEN_FORCED_ALIGNER = "Qwen/Qwen3-ForcedAligner-0.6B"
 QWEN_MAX_NEW_TOKENS = 1024
+
+# A letter or short syllable four or more times in a row ("Oooooo", "nananana").
+_HELD_SOUND_RE = re.compile(r"([^\W\d_]{1,4}?)\1{3,}", re.IGNORECASE)
+
+
+# Whisper can get stuck and write one word or phrase over and over. Real repeats
+# are heard in the audio ("No" 17 times scores 0.90); a loop isn't (0.04).
+LOOP_MIN_REPEATS = 6
+LOOP_MAX_PHRASE_WORDS = 8
+LOOP_MAX_MEAN_SCORE = 0.2
+
+
+# The turbo model sometimes skips up to half a minute of singing. Where it has no
+# word for this long, the small model's words are used, if it heard enough.
+SKIPPED_MIN_SECONDS = 6.0
+SKIPPED_MIN_WORDS = 4
+# How far those words stay from the turbo model's, so none is written twice.
+SKIPPED_AFTER_SECONDS = 1.0
+SKIPPED_BEFORE_SECONDS = 0.5
 
 
 class TranscribedLyricsResult(TypedDict):
@@ -45,6 +77,141 @@ def _song_id_from_vocals_path(vocals_path: Path) -> str:
 
 def _normalize_text(text: str) -> str:
     return " ".join((text or "").strip().split())
+
+
+def _shorten_held_sounds(text: str) -> str:
+    """Cut a long held sound to three repeats: "Oooooo" becomes "Ooo".
+
+    Whisper can write one held note as a single word hundreds of letters long,
+    which no screen fits and the aligner can't time.
+    """
+    return _HELD_SOUND_RE.sub(lambda match: match[0][: 3 * len(match[1])], text)
+
+
+class _HeardWord(TypedDict):
+    segment: int
+    # Position in the segment's words, or in its text when it has none.
+    position: int
+    token: str
+    time: float
+    score: float
+
+
+def _heard_words(segments: list[dict[str, Any]]) -> list[_HeardWord]:
+    """Every word of the aligned segments. Ones the aligner couldn't time score 0."""
+    heard: list[_HeardWord] = []
+    for index, segment in enumerate(segments):
+        start = _coerce_float(segment.get("start")) or 0.0
+        end = _coerce_float(segment.get("end")) or start
+        words = segment.get("words") or [
+            {"word": word} for word in str(segment.get("text", "")).split()
+        ]
+        for position, word in enumerate(words):
+            token = re.sub(r"[\W_]+", "", str(word.get("word", "")).lower())
+            if not token:
+                continue
+            word_start = _coerce_float(word.get("start"))
+            word_end = _coerce_float(word.get("end"))
+            timed = word_start is not None and word_end is not None
+            heard.append(
+                {
+                    "segment": index,
+                    "position": position,
+                    "token": token,
+                    "time": (
+                        (word_start + word_end) / 2
+                        if word_start is not None and word_end is not None
+                        else (start + end) / 2
+                    ),
+                    "score": (_coerce_float(word.get("score")) or 0.0) if timed else 0,
+                }
+            )
+    return heard
+
+
+def _looped_words(segments: list[dict[str, Any]]) -> list[_HeardWord]:
+    """Words Whisper wrote over and over that the audio doesn't back up."""
+    heard = _heard_words(segments)
+    tokens = [word["token"] for word in heard]
+    looped: list[_HeardWord] = []
+    first = 0
+    while first < len(heard):
+        longest = first
+        for size in range(1, LOOP_MAX_PHRASE_WORDS + 1):
+            last = first + size
+            while last < len(heard) and tokens[last] == tokens[last - size]:
+                last += 1
+            if (last - first) // size >= LOOP_MIN_REPEATS:
+                longest = max(longest, last)
+        run = heard[first:longest]
+        if run and sum(word["score"] for word in run) / len(run) < LOOP_MAX_MEAN_SCORE:
+            looped.extend(run)
+        first = max(longest, first + 1)
+    return looped
+
+
+def _without_looped_words(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    looped = {(word["segment"], word["position"]) for word in _looped_words(segments)}
+    kept: list[dict[str, Any]] = []
+    for index, segment in enumerate(segments):
+        if not any(segment_index == index for segment_index, _ in looped):
+            kept.append(segment)
+            continue
+        words = segment.get("words") or []
+        parts = words or str(segment.get("text", "")).split()
+        left = [part for i, part in enumerate(parts) if (index, i) not in looped]
+        if not left:
+            continue
+        if words:
+            text = _clean_segment_text([str(word.get("word", "")) for word in left])
+            start = next((w["start"] for w in left if "start" in w), segment["start"])
+            kept.append({**segment, "words": left, "text": text, "start": start})
+        else:
+            kept.append({**segment, "text": " ".join(left)})
+    return kept
+
+
+def _load_lead_vocals_16k(vocals_path: Path) -> np.ndarray:
+    import librosa
+
+    lead, sample_rate = load_vocals(vocals_path)
+    return librosa.resample(lead, orig_sr=sample_rate, target_sr=16000).astype(
+        np.float32
+    )
+
+
+def _hear_loops_again(
+    raw_segments: list[dict[str, Any]],
+    looped: list[_HeardWord],
+    lead: np.ndarray,
+    model: Any,
+    *,
+    batch_size: int,
+    language: str | None,
+) -> list[dict[str, Any]]:
+    """Whisper's segments, with the ones it looped in heard again on the lead alone."""
+    segments: list[dict[str, Any]] = []
+    for segment in raw_segments:
+        start, end = float(segment["start"]), float(segment["end"])
+        if not any(start <= word["time"] <= end for word in looped):
+            segments.append(segment)
+            continue
+        clip = lead[int(start * 16000) : int(end * 16000)]
+        if not len(clip):
+            continue
+        again = model.transcribe(
+            clip, batch_size=batch_size, language=language, task="transcribe"
+        )
+        segments.extend(
+            {
+                **part,
+                "start": part["start"] + start,
+                "end": min(part["end"] + start, end),
+                "text": _shorten_held_sounds(str(part.get("text", ""))),
+            }
+            for part in again.get("segments", [])
+        )
+    return segments
 
 
 def _resolve_asr_provider(provider: str | None) -> ASRProvider:
@@ -341,6 +508,76 @@ def _segment_qwen_timestamps(time_stamps: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _silences(segments: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """Stretches of SKIPPED_MIN_SECONDS or more in which no word starts."""
+    starts: list[float] = []
+    for segment in segments:
+        start = _coerce_float(segment.get("start"))
+        if start is None:
+            continue
+        words = _segment_words(segment.get("words") or [], segment_start=start)
+        if words:
+            starts.extend(word["start"] for word in words)
+        else:
+            # No word times: all of it counts as heard.
+            end = int(_coerce_float(segment.get("end")) or start)
+            starts.extend([start, *map(float, range(int(start) + 1, end + 1))])
+    edges = [-SKIPPED_AFTER_SECONDS, *sorted(starts), float("inf")]
+    return [(a, b) for a, b in pairwise(edges) if b - a >= SKIPPED_MIN_SECONDS]
+
+
+def _with_skipped_singing(
+    segments: list[dict[str, Any]], others: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], int]:
+    """`segments`, with the words `others` heard where they have none, and how
+    many words that added."""
+    heard = [
+        word
+        for segment in others
+        if (start := _coerce_float(segment.get("start"))) is not None
+        for word in _segment_words(segment.get("words") or [], segment_start=start)
+    ]
+    merged = list(segments)
+    added = 0
+    for start, end in _silences(segments):
+        run = [
+            word
+            for word in heard
+            if start + SKIPPED_AFTER_SECONDS
+            < word["start"]
+            < end - SKIPPED_BEFORE_SECONDS
+        ]
+        if len(run) < SKIPPED_MIN_WORDS:
+            continue
+        added += len(run)
+        run.sort(key=lambda word: word["start"])
+        run[-1]["end"] = min(run[-1]["end"], end)
+        parts: list[dict[str, Any]] = [{"start": run[0]["start"], "words": run}]
+        for segment in merged:
+            parts.extend(_cut_at(segment, run[0]["start"]))
+        merged = sorted(parts, key=lambda part: _coerce_float(part.get("start")) or 0.0)
+    return merged, added
+
+
+def _cut_at(segment: dict[str, Any], time: float) -> list[dict[str, Any]]:
+    """The segment as one part before `time` and one after. A word held past
+    `time` ends there."""
+    start = _coerce_float(segment.get("start"))
+    if start is None or start >= time or not segment.get("words"):
+        return [segment]
+    words = _segment_words(segment["words"], segment_start=start)
+    before = [
+        {**word, "end": min(word["end"], time)}
+        for word in words
+        if word["start"] < time
+    ]
+    after = [word for word in words if word["start"] >= time]
+    parts = [{"start": start, "words": before}] if before else []
+    if after:
+        parts.append({"start": after[0]["start"], "words": after})
+    return parts
+
+
 def _transcribe_with_whisperx(
     *,
     song_id: str,
@@ -350,7 +587,97 @@ def _transcribe_with_whisperx(
     model_name: str,
     batch_size: int,
     started_at: float,
+    hear_skipped: bool = False,
 ) -> TranscribedLyricsResult | None:
+    """Transcribe with one model. With `hear_skipped`, the small model then
+    listens too, for the singing this one skipped."""
+
+    def hear(model: str, batch: int) -> tuple[list[dict[str, Any]], str] | None:
+        return _hear_with_whisperx(
+            song_id=song_id,
+            vocals_path=vocals_path,
+            resolved_device=resolved_device,
+            transcription_language=transcription_language,
+            model_name=model,
+            batch_size=batch,
+        )
+
+    heard = hear(model_name, batch_size)
+    if heard is None:
+        if not hear_skipped:
+            return None
+        model_name = DEFAULT_WHISPER_MODEL
+        heard = hear(model_name, DEFAULT_BATCH_SIZE)
+        if heard is None:
+            return None
+    elif hear_skipped and _silences(heard[0]):
+        second = hear(DEFAULT_WHISPER_MODEL, DEFAULT_BATCH_SIZE)
+        if second is not None:
+            segments, added = _with_skipped_singing(heard[0], second[0])
+            heard = (segments, heard[1])
+            log_lyrics_event(
+                song_id,
+                "lyrics_asr_skipped_singing_heard",
+                provider="whisperx",
+                added_word_count=added,
+            )
+    segments, language = heard
+    return _build_transcription_result(
+        song_id=song_id,
+        segments=segments,
+        language=language,
+        provider="whisperx",
+        model_name=model_name,
+        started_at=started_at,
+    )
+
+
+def _hear_with_whisperx(
+    *,
+    song_id: str,
+    vocals_path: Path,
+    resolved_device: str,
+    transcription_language: str | None,
+    model_name: str,
+    batch_size: int,
+) -> tuple[list[dict[str, Any]], str] | None:
+    """What one Whisper model hears, as segments with timed words, and the language.
+
+    The models are off the GPU when this returns, so they're never on it
+    together with the next pass's, or the next song's.
+    """
+    models: dict[str, Any] = {}
+    try:
+        return _hear_with_models(
+            models,
+            song_id=song_id,
+            vocals_path=vocals_path,
+            resolved_device=resolved_device,
+            transcription_language=transcription_language,
+            model_name=model_name,
+            batch_size=batch_size,
+        )
+    finally:
+        # WhisperX's imports can fail inside and keep their traceback, which
+        # keeps the frames below alive for good. So the models are only ever in
+        # this dict, never in a local there.
+        models.clear()
+        if _is_cuda_device(resolved_device):
+            gc.collect()
+            free_cached_gpu_memory()
+
+
+def _hear_with_models(
+    models: dict[str, Any],
+    *,
+    song_id: str,
+    vocals_path: Path,
+    resolved_device: str,
+    transcription_language: str | None,
+    model_name: str,
+    batch_size: int,
+) -> tuple[list[dict[str, Any]], str] | None:
+    """_hear_with_whisperx's work. Loads its models into `models`."""
     import whisperx
 
     compute_type = "float16" if _is_cuda_device(resolved_device) else "int8"
@@ -362,10 +689,10 @@ def _transcribe_with_whisperx(
             )
             activity_started = True
 
-        audio = whisperx.load_audio(str(vocals_path))
+        audio = load_sung_vocals_16k(vocals_path, alignment_mode="asr")
 
         model_load_started_at = perf_counter()
-        model = whisperx.load_model(
+        models["whisper"] = whisperx.load_model(
             model_name,
             resolved_device,
             compute_type=compute_type,
@@ -382,7 +709,7 @@ def _transcribe_with_whisperx(
         )
 
         transcribe_started_at = perf_counter()
-        transcription = model.transcribe(
+        transcription = models["whisper"].transcribe(
             audio,
             batch_size=batch_size,
             language=transcription_language,
@@ -414,6 +741,10 @@ def _transcribe_with_whisperx(
         logger.warning("WhisperX ASR produced no segments for %s", vocals_path)
         log_lyrics_event(song_id, "lyrics_asr_empty", provider="whisperx")
         return None
+    raw_segments = [
+        {**segment, "text": _shorten_held_sounds(str(segment.get("text", "")))}
+        for segment in raw_segments
+    ]
 
     aligned_result: dict[str, Any] | None = None
     align_language = (
@@ -424,17 +755,41 @@ def _transcribe_with_whisperx(
         if _is_cuda_device(resolved_device):
             begin_gpu_activity(f"lyrics-asr-align:whisperx:{align_language or 'auto'}")
             align_activity_started = True
-        model_a, metadata = whisperx.load_align_model(
+        models["align"], metadata = whisperx.load_align_model(
             language_code=align_language, device=resolved_device
         )
-        aligned_result = whisperx.align(
-            raw_segments,
-            model_a,
-            metadata,
-            audio,
-            resolved_device,
-            return_char_alignments=False,
-        )
+
+        def align(segments: list[dict[str, Any]]) -> dict[str, Any]:
+            return whisperx.align(
+                segments,
+                models["align"],
+                metadata,
+                audio,
+                resolved_device,
+                return_char_alignments=False,
+            )
+
+        aligned_result = align(raw_segments)
+        looped = _looped_words(aligned_result.get("segments", []))
+        if looped:
+            raw_segments = _hear_loops_again(
+                raw_segments,
+                looped,
+                _load_lead_vocals_16k(vocals_path),
+                models["whisper"],
+                batch_size=batch_size,
+                language=align_language,
+            )
+            aligned_result = align(raw_segments) if raw_segments else {}
+            # A stretch that loops on the lead too is left blank.
+            raw_segments = _without_looped_words(aligned_result.get("segments", []))
+            aligned_result = {"segments": raw_segments}
+            log_lyrics_event(
+                song_id,
+                "lyrics_asr_loop_heard_again",
+                provider="whisperx",
+                looped_word_count=len(looped),
+            )
         log_lyrics_event(
             song_id,
             "lyrics_asr_align_finished",
@@ -464,15 +819,7 @@ def _transcribe_with_whisperx(
     segments = raw_segments
     if isinstance(aligned_result, dict) and aligned_result.get("segments"):
         segments = aligned_result["segments"]
-
-    return _build_transcription_result(
-        song_id=song_id,
-        segments=segments,
-        language=(align_language or "unknown"),
-        provider="whisperx",
-        model_name=model_name,
-        started_at=started_at,
-    )
+    return segments, align_language or "unknown"
 
 
 def _transcribe_with_qwen3(
@@ -598,25 +945,52 @@ def _transcribe_with_qwen3(
     )
 
 
+def _has_room_for_turbo(device: str) -> bool:
+    if not _is_cuda_device(device):
+        return False
+    import torch
+
+    card = torch.cuda.get_device_properties(torch.device(device))
+    return card.total_memory >= GPU_WHISPER_MIN_CARD_BYTES
+
+
 def transcribe_lyrics_from_vocals(
     vocals_path: Path,
     language: str = "en",
     device: str = "auto",
     model_name: str | None = None,
-    batch_size: int = 16,
+    batch_size: int | None = None,
     provider: str | None = None,
 ) -> TranscribedLyricsResult | None:
-    """Transcribe vocals and format the result for lyrics storage."""
+    """Transcribe vocals and format the result for lyrics storage.
+
+    WhisperX hears the lead and backing vocals together, like alignment: lines
+    in the backing stem are silence on the lead. Qwen3 (experiments only) hears
+    the file it's given.
+
+    With no `model_name`, a GPU with room for it uses the turbo model, and the
+    small one for singing that skips; anything else uses the small one alone.
+    """
     song_id = _song_id_from_vocals_path(vocals_path)
     resolved_provider = _resolve_asr_provider(provider)
     resolved_device = _resolve_alignment_device(device)
     transcription_language = (language or "").strip() or None
-    default_model_name = (
-        DEFAULT_QWEN_MODEL if resolved_provider == "qwen3" else DEFAULT_WHISPER_MODEL
+    requested_model_name = (model_name or "").strip()
+    use_turbo = (
+        resolved_provider == "whisperx"
+        and not requested_model_name
+        and _has_room_for_turbo(resolved_device)
     )
-    resolved_model_name = (
-        model_name or default_model_name
-    ).strip() or default_model_name
+    if use_turbo:
+        default_model_name = GPU_WHISPER_MODEL
+    elif resolved_provider == "qwen3":
+        default_model_name = DEFAULT_QWEN_MODEL
+    else:
+        default_model_name = DEFAULT_WHISPER_MODEL
+    resolved_model_name = requested_model_name or default_model_name
+    batch_size = batch_size or (
+        GPU_WHISPER_BATCH_SIZE if use_turbo else DEFAULT_BATCH_SIZE
+    )
 
     logger.info(
         "Transcribing vocals for song %s with %s ASR (language=%s, device=%s, model=%s)",
@@ -655,4 +1029,5 @@ def transcribe_lyrics_from_vocals(
         model_name=resolved_model_name,
         batch_size=batch_size,
         started_at=started_at,
+        hear_skipped=use_turbo,
     )

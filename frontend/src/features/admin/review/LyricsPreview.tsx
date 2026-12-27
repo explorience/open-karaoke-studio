@@ -4,8 +4,8 @@ import { formatTime } from "@/utils/formatters";
 
 /** The lyrics as they are now: timed lines when there are some. */
 export const LyricsPreview: React.FC<{
-  syncedLyrics?: string;
-  plainLyrics?: string;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
 }> = ({ syncedLyrics, plainLyrics }) => {
   const timed = syncedLyrics
     ? parseLrc(syncedLyrics).filter((line) => !line.isBlank)

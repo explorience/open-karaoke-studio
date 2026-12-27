@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_current_user, get_db, require_admin
 from app.db.models import User
 from app.limiter import limiter
+from app.schemas.base import ApiModel
 from app.services.auth_service import create_access_token
 
 logger = logging.getLogger(__name__)
@@ -45,14 +46,14 @@ class UpdateUserRequest(BaseModel):
     password: Optional[str] = Field(None, min_length=8, description="New password")
 
 
-class RegisterResponse(BaseModel):
+class RegisterResponse(ApiModel):
     """Response model for user registration."""
 
     success: bool
     id: str
 
 
-class LoginResponse(BaseModel):
+class LoginResponse(ApiModel):
     """Response model for user login."""
 
     success: bool
@@ -64,13 +65,13 @@ class LoginResponse(BaseModel):
     is_demo: bool = False
 
 
-class UpdateResponse(BaseModel):
+class UpdateResponse(ApiModel):
     """Response model for user update."""
 
     success: bool
 
 
-class UserListItem(BaseModel):
+class UserListItem(ApiModel):
     """User info for admin listing."""
 
     id: int

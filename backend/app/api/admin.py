@@ -8,6 +8,7 @@ import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -20,10 +21,28 @@ from app.repositories.batch_run_repository import (
     BatchRunRepository,
 )
 from app.repositories.song_repository import SongRepository
-from app.schemas.song import SongResponse
+from app.schemas.admin import (
+    AdminOverviewResponse,
+    BatchJobResponse,
+    BatchJobsResponse,
+    BatchRunChangedResponse,
+    BatchRunsResponse,
+    BitrateCompareResponse,
+    RunReportResponse,
+    SingingMapSongResponse,
+    SingingMapSongsResponse,
+    VocalRangeSongResponse,
+    VocalRangeSongsResponse,
+    WordTimingExperimentsResponse,
+    WordTimingSongResponse,
+    WordTimingSongsResponse,
+    WorkerStatusResponse,
+)
+from app.schemas.song import SongSummary
 from app.services.admin_overview import build_overview
 from app.services.batch_jobs import (
     JOBS,
+    BatchJob,
     UnknownJob,
     UnsupportedMode,
     get_job,
@@ -46,7 +65,7 @@ EXPECTED_QUEUES = (
 WORKER_PING_TIMEOUT_SECONDS = 1.0
 
 
-@router.get("/overview")
+@router.get("/overview", response_model=AdminOverviewResponse)
 def overview(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -57,7 +76,7 @@ def overview(
     return build_overview(db)
 
 
-@router.get("/jobs")
+@router.get("/jobs", response_model=BatchJobsResponse)
 def list_jobs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -67,22 +86,21 @@ def list_jobs(
     repo = BatchRunRepository(db)
     repo.refresh_handed_off()
     repo.interrupt_stale()
-    jobs = []
-    for job in JOBS.values():
-        jobs.append(
-            {
-                "kind": job.kind,
-                "modes": list(job.modes),
-                "canPause": job.pausable,
-                **job_summary(db, job),
-                "lastRun": serialize_run(repo.last_finished(job.kind)),
-                "activeRun": serialize_run(repo.active(job.kind)),
-            }
-        )
-    return {"jobs": jobs}
+    return {"jobs": [_describe_job(db, repo, job) for job in JOBS.values()]}
 
 
-@router.get("/jobs/runs")
+def _describe_job(db: Session, repo: BatchRunRepository, job: BatchJob) -> dict:
+    return {
+        "kind": job.kind,
+        "modes": list(job.modes),
+        "canPause": job.pausable,
+        **job_summary(db, job),
+        "lastRun": serialize_run(repo.last_finished(job.kind)),
+        "activeRun": serialize_run(repo.active(job.kind)),
+    }
+
+
+@router.get("/jobs/runs", response_model=BatchRunsResponse)
 def list_runs(
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -96,7 +114,27 @@ def list_runs(
     }
 
 
-@router.post("/jobs/{kind}/run", status_code=202)
+@router.get("/jobs/{kind}", response_model=BatchJobResponse)
+def get_batch_job(
+    kind: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """One batch job, as `GET /jobs` lists it. Counting every job reads the
+    whole library; this is for a page that follows just one."""
+    try:
+        job = get_job(kind)
+    except UnknownJob:
+        raise HTTPException(status_code=404, detail=f"No batch job called {kind}")
+    repo = BatchRunRepository(db)
+    repo.refresh_handed_off()
+    repo.interrupt_stale()
+    return _describe_job(db, repo, job)
+
+
+@router.post(
+    "/jobs/{kind}/run", status_code=202, response_model=BatchRunChangedResponse
+)
 def run_job(
     kind: str,
     mode: str = Query("missing"),
@@ -129,7 +167,7 @@ def run_job(
     return {"run": serialize_run(run)}
 
 
-@router.get("/jobs/runs/{run_id}/report")
+@router.get("/jobs/runs/{run_id}/report", response_model=RunReportResponse)
 def run_report(
     run_id: int,
     db: Session = Depends(get_db),
@@ -142,7 +180,7 @@ def run_report(
     return {"run": serialize_run(run), "report": run.report}
 
 
-@router.post("/jobs/runs/{run_id}/cancel")
+@router.post("/jobs/runs/{run_id}/cancel", response_model=BatchRunChangedResponse)
 def cancel_run(
     run_id: int,
     db: Session = Depends(get_db),
@@ -177,7 +215,7 @@ def cancel_run(
     return {"run": serialize_run(run)}
 
 
-@router.post("/jobs/runs/{run_id}/pause")
+@router.post("/jobs/runs/{run_id}/pause", response_model=BatchRunChangedResponse)
 def pause_run(
     run_id: int,
     db: Session = Depends(get_db),
@@ -226,7 +264,7 @@ def pause_run(
     return {"run": serialize_run(run)}
 
 
-@router.post("/jobs/runs/{run_id}/resume")
+@router.post("/jobs/runs/{run_id}/resume", response_model=BatchRunChangedResponse)
 def resume_run(
     run_id: int,
     db: Session = Depends(get_db),
@@ -235,6 +273,7 @@ def resume_run(
     """Carry on a paused run from where it stopped."""
     from app.jobs.lyrics_dispatch import requeue_paused_alignments
     from app.repositories.batch_run_repository import CannotPause
+    from app.services.lyrics_repair import RETIME_MODES
 
     repo = BatchRunRepository(db)
     run = repo.get(run_id)
@@ -251,7 +290,7 @@ def resume_run(
         # they're all queued, so a failure part-way loses none of them.
         try:
             task_ids = requeue_paused_alignments(
-                paused_songs, include_remote=run.mode != "retime"
+                paused_songs, include_remote=run.mode not in RETIME_MODES
             )
         except Exception as e:
             logger.error("Couldn't queue batch run %s: %s", run.id, e, exc_info=True)
@@ -274,7 +313,7 @@ def resume_run(
     return {"run": serialize_run(run)}
 
 
-@router.get("/workers")
+@router.get("/workers", response_model=WorkerStatusResponse)
 def worker_status(current_user: User = Depends(require_admin)):
     """Which Celery workers answer, and which queues have nobody serving them.
 
@@ -302,7 +341,7 @@ def worker_status(current_user: User = Depends(require_admin)):
     return {"brokerReachable": True, "workers": workers, "queues": queues}
 
 
-@router.get("/songs/failed", response_model=List[SongResponse])
+@router.get("/songs/failed", response_model=List[SongSummary])
 def list_failed_songs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -310,7 +349,7 @@ def list_failed_songs(
     """Songs whose download or processing failed, most recent first, with
     the reason (`errorMessage`) and when (`failedAt`). The songbook hides
     them."""
-    return [song.to_dict() for song in SongRepository(db).fetch_failed()]
+    return [song.to_summary_dict() for song in SongRepository(db).fetch_failed()]
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +357,7 @@ def list_failed_songs(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/singing-map/songs")
+@router.get("/singing-map/songs", response_model=SingingMapSongsResponse)
 def list_singing_map_songs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
@@ -351,7 +390,7 @@ def list_singing_map_songs(
     return {"songs": rows, "tally": tally(rows)}
 
 
-@router.get("/singing-map/songs/{song_id}")
+@router.get("/singing-map/songs/{song_id}", response_model=SingingMapSongResponse)
 def get_singing_map_song(
     song_id: str,
     db: Session = Depends(get_db),
@@ -392,7 +431,9 @@ class BreakCheckAnswers(BaseModel):
     answers: List[BreakCheckAnswer]
 
 
-@router.put("/singing-map/songs/{song_id}/checks")
+@router.put(
+    "/singing-map/songs/{song_id}/checks", response_model=SingingMapSongResponse
+)
 def save_singing_map_checks(
     song_id: str,
     body: BreakCheckAnswers,
@@ -425,7 +466,7 @@ def save_singing_map_checks(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/word-timing/experiments")
+@router.get("/word-timing/experiments", response_model=WordTimingExperimentsResponse)
 def list_word_timing_experiments(
     db: Session = Depends(get_db), current_user: User = Depends(require_admin)
 ):
@@ -437,7 +478,10 @@ def list_word_timing_experiments(
     return {"experiments": list_experiments(db)}
 
 
-@router.get("/word-timing/experiments/{experiment_id}/songs")
+@router.get(
+    "/word-timing/experiments/{experiment_id}/songs",
+    response_model=WordTimingSongsResponse,
+)
 def list_word_timing_songs(
     experiment_id: str,
     db: Session = Depends(get_db),
@@ -453,7 +497,10 @@ def list_word_timing_songs(
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
-@router.get("/word-timing/experiments/{experiment_id}/songs/{song_id}")
+@router.get(
+    "/word-timing/experiments/{experiment_id}/songs/{song_id}",
+    response_model=WordTimingSongResponse,
+)
 def get_word_timing_song(
     experiment_id: str,
     song_id: str,
@@ -480,7 +527,10 @@ class WordTimingAnswers(BaseModel):
     answers: List[WordTimingAnswer]
 
 
-@router.put("/word-timing/experiments/{experiment_id}/songs/{song_id}/answers")
+@router.put(
+    "/word-timing/experiments/{experiment_id}/songs/{song_id}/answers",
+    response_model=WordTimingSongResponse,
+)
 def save_word_timing_answers(
     experiment_id: str,
     song_id: str,
@@ -521,7 +571,7 @@ def _method_list(methods: Optional[str]) -> Optional[List[str]]:
     return [m for m in methods.split(",") if m]
 
 
-@router.get("/vocal-range/songs")
+@router.get("/vocal-range/songs", response_model=VocalRangeSongsResponse)
 def list_vocal_range_songs(
     methods: Optional[str] = Query(None, description="Comma-separated method names"),
     current_user: User = Depends(require_admin),
@@ -535,7 +585,7 @@ def list_vocal_range_songs(
     return list_songs(_method_list(methods))
 
 
-@router.get("/vocal-range/songs/{song_id}")
+@router.get("/vocal-range/songs/{song_id}", response_model=VocalRangeSongResponse)
 def get_vocal_range_song(
     song_id: str,
     methods: Optional[str] = Query(None, description="Comma-separated method names"),
@@ -564,7 +614,9 @@ class VocalRangeAnswers(BaseModel):
     methods: Optional[List[str]] = None
 
 
-@router.put("/vocal-range/songs/{song_id}/answers")
+@router.put(
+    "/vocal-range/songs/{song_id}/answers", response_model=VocalRangeSongResponse
+)
 def save_vocal_range_answers(
     song_id: str,
     body: VocalRangeAnswers,
@@ -594,7 +646,7 @@ def save_vocal_range_answers(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/bitrate-compare/songs")
+@router.get("/bitrate-compare/songs", response_model=BitrateCompareResponse)
 def list_bitrate_compare_songs(current_user: User = Depends(require_admin)):
     """Songs the bitrate experiment script made samples for, with the blind
     guesses so far."""
@@ -603,7 +655,9 @@ def list_bitrate_compare_songs(current_user: User = Depends(require_admin)):
     return list_songs()
 
 
-@router.get("/bitrate-compare/songs/{song_id}/{stem}/{version}")
+@router.get(
+    "/bitrate-compare/songs/{song_id}/{stem}/{version}", response_class=FileResponse
+)
 def get_bitrate_compare_sample(
     song_id: str,
     stem: str,
@@ -612,8 +666,6 @@ def get_bitrate_compare_sample(
 ):
     """One stem at one version (128, 320 or lossless), as FLAC. The MP3s are
     decoded on disk so all three line up to the sample."""
-    from fastapi.responses import FileResponse
-
     from app.services.bitrate_compare import NotFound, sample_path
 
     try:
@@ -631,7 +683,7 @@ class BitrateTrial(BaseModel):
     at_seconds: float = 0
 
 
-@router.post("/bitrate-compare/trials")
+@router.post("/bitrate-compare/trials", response_model=BitrateCompareResponse)
 def save_bitrate_compare_trial(
     body: BitrateTrial, current_user: User = Depends(require_admin)
 ):
