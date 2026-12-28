@@ -23,6 +23,9 @@ cd ../frontend && pnpm install && cd ..
 ./scripts/dev-tmux.sh   # API, frontend and worker, one tmux pane each
 ```
 
+On an Apple silicon Mac the `pip install` line can't work: use the `uv pip install` command at the
+top of `backend/requirements-mac.txt`, with `requirements-dev.txt` in place of `requirements.txt`.
+
 On its first start the API creates an admin from `ADMIN_USERNAME` and `ADMIN_PASSWORD` (at least
 8 characters). Sign in with it under **Hosting tonight? Sign in**, then add hosts on
 `/admin/users`. Once an admin exists the two variables are ignored;
