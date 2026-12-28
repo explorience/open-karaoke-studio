@@ -1,7 +1,7 @@
 # Self-Hosting
 
-Docker Compose runs the whole stack: the web app (nginx), the API, a Celery worker, Postgres and
-Redis.
+Docker Compose runs the whole stack: the web app (nginx), the API, a background worker and
+Postgres.
 
 ## What you need
 
@@ -10,7 +10,7 @@ Redis.
   An NVIDIA GPU with the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
   brings that down to a few minutes (see [Using an NVIDIA GPU](#using-an-nvidia-gpu)).
-- **RAM:** the worker is capped at 12 GB (`CELERY_MEMORY_LIMIT`).
+- **RAM:** the worker is capped at 12 GB (`WORKER_MEMORY_LIMIT`).
 - **Disk:** about 20 MB per song (the original audio plus its separated stems), and a few GB for
   the images and model weights.
 - **A screen for the stage:** any browser on a TV, laptop or projector. Guests use their own
@@ -56,7 +56,7 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml
 Run `docker compose up -d` again to recreate the worker with the GPU, then check that it sees it:
 
 ```bash
-docker compose exec celery python -c "import torch; print(torch.cuda.is_available())"
+docker compose exec worker python -c "import torch; print(torch.cuda.is_available())"
 ```
 
 ## Using it
@@ -126,7 +126,7 @@ All of these are described in `.env.example`:
   a key.
 - `KARAOKE_SUBNET`, `KARAOKE_PROXY_IP`: the private Docker network, if the default clashes with
   another one (see [Client IPs](#client-ips)).
-- `CELERY_CPU_LIMIT`, `CELERY_MEMORY_LIMIT`: the worker's CPU and memory ceiling.
+- `WORKER_CPU_LIMIT`, `WORKER_MEMORY_LIMIT`: the worker's CPU and memory ceiling.
 - `VITE_DEMO_RECORDING_URL`, `VITE_DOCS_URL`: links for the entry page's **Watch the demo** button
   and the guided tour. Both are frontend build args, so rebuild the frontend image after changing
   them. See [Demo Accounts](/demo-accounts) for the live demo.

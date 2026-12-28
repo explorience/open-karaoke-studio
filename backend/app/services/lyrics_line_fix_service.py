@@ -347,12 +347,12 @@ def queue_line_timing(
 ) -> Optional[str]:
     """Time the edit's new words, when the song has vocals to listen to.
 
-    Returns the Celery task id, or None when nothing was queued: no word
+    Returns the task's id, or None when nothing was queued: no word
     needs new timing, or there are no vocals (the caller then marks the fix
     "no_timing").
     """
-    from app.jobs.celery_app import celery
     from app.jobs.lyrics_dispatch import LYRICS_QUEUE
+    from app.jobs.task_queue import task_queue
     from app.services.file_service import FileService
 
     if (
@@ -360,7 +360,7 @@ def queue_line_timing(
         or not FileService().get_vocals_path(edit.song_id, ".mp3").exists()
     ):
         return None
-    task = celery.send_task(
+    return task_queue.send_task(
         "align_lyrics_words",
         args=[
             edit.song_id,
@@ -376,4 +376,3 @@ def queue_line_timing(
         },
         queue=LYRICS_QUEUE,
     )
-    return task.id

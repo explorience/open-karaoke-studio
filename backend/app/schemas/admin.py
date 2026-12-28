@@ -128,7 +128,6 @@ class QueueWorkers(ApiModel):
 
 
 class WorkerStatusResponse(ApiModel):
-    brokerReachable: bool
     workers: List[str]
     queues: List[QueueWorkers]
 

@@ -7,7 +7,7 @@ This directory contains the FastAPI-powered backend for Open Karaoke Studio, res
 The backend of Open Karaoke Studio is a **FastAPI** RESTful API that orchestrates the core logic of the application. It's designed for high performance and real-time responsiveness.
 
 ### Key Responsibilities:
-- **Audio Processing:** Orchestrating AI vocal separation using Demucs/Roformer via Celery.
+- **Audio Processing:** Orchestrating AI vocal separation using Demucs/Roformer in a background worker.
 - **Song Management:** Managing the library of songs, including metadata and file storage.
 - **Real-time Sync:** Synchronizing performance state across multiple devices using WebSockets.
 - **YouTube Integration:** Downloading and processing content from YouTube via yt-dlp.
@@ -16,7 +16,7 @@ The backend of Open Karaoke Studio is a **FastAPI** RESTful API that orchestrate
 
 - **Python 3.13+**
 - **FastAPI** (REST API & WebSockets)
-- **Celery & Redis** (Asynchronous task processing)
+- **PostgreSQL** (Data, and the background task queue)
 - **SQLAlchemy & Alembic** (Database ORM and migrations)
 - **Demucs / PyTorch** (AI audio separation)
 - **yt-dlp** (Media downloading)
@@ -33,9 +33,10 @@ backend/
 │   │   └── ...             # Other domain-specific routers
 │   ├── config/             # Configuration management (Pydantic-based)
 │   ├── db/                 # Database layer (Models, Repositories, Sessions)
-│   ├── jobs/               # Celery task definitions
+│   ├── jobs/               # Background tasks and the worker that runs them
 │   │   ├── audio_tasks.py  # Separation and processing tasks
-│   │   └── celery_app.py   # Celery application configuration
+│   │   ├── task_queue.py   # The queue: sending, claiming and cancelling tasks
+│   │   └── worker.py       # The worker
 │   ├── services/           # Business logic layer
 │   │   ├── audio.py        # Audio processing orchestration
 │   │   ├── separation_engines/ # Specific AI engine implementations
@@ -45,7 +46,7 @@ backend/
 │   └── main.py             # FastAPI entry point
 ├── tests/                  # Pytest suite
 ├── run_api.sh              # Start the FastAPI server
-├── run_celery.sh           # Start the Celery worker
+├── run_worker.sh           # Start the background worker
 ├── requirements-ml.txt     # Heavy ML stack (own Docker layer)
 ├── requirements.txt        # Runtime dependencies (includes the ML file)
 ├── requirements-dev.txt    # Runtime + test and lint tools
@@ -56,7 +57,7 @@ backend/
 
 ### Prerequisites
 - Python 3.13+
-- Redis (for Celery and WebSocket state)
+- PostgreSQL
 - FFmpeg
 
 ### Installation
@@ -81,9 +82,9 @@ backend/
    ```
    The server runs on `http://localhost:5123` by default. API docs are available at `/docs`.
 
-2. **Celery Worker:**
+2. **Background worker:**
    ```bash
-   ./run_celery.sh
+   ./run_worker.sh
    ```
 
 ## API Documentation

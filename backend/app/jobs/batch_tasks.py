@@ -1,4 +1,4 @@
-"""Batch Celery tasks for library-wide backfills and alignment.
+"""Batch tasks for library-wide backfills and alignment.
 
 Each task takes the mode it runs in and the id of the batch_runs row the API
 created for it, and reports its progress there after every song. Which songs a
@@ -9,14 +9,13 @@ which is what lets a worker shutdown stop them between songs and a restarted
 worker resume them (see _batch_runs).
 """
 
+import logging
 from typing import Optional
 
-from celery.utils.log import get_task_logger
-
 from ._batch_runs import WorkerStopping, tracked_run
-from .celery_app import celery
+from .task_queue import task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 # Spacing between album lookups. Deezer allows 10 requests a second and
 # YouTube Music publishes no limit; a second keeps both comfortable.
@@ -31,7 +30,7 @@ def _select(kind: str, mode: str) -> list:
         return select_ids(session, kind, mode)
 
 
-@celery.task(name="batch_fingerprint_songs")
+@task_queue.task(name="batch_fingerprint_songs")
 def batch_fingerprint_songs(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -86,7 +85,7 @@ def batch_fingerprint_songs(
                     ).fingerprint_and_link(song_id, audio_path)
                 # Credits follow the linked recording, as for a single song.
                 if outcome == "matched":
-                    celery.send_task("enrich_song_artist_credits", args=[song_id])
+                    task_queue.send_task("enrich_song_artist_credits", args=[song_id])
                 counts["ok"] += 1
                 run.song_done()
             except Exception:
@@ -102,7 +101,7 @@ def batch_fingerprint_songs(
     return counts
 
 
-@celery.task(name="batch_fetch_albums")
+@task_queue.task(name="batch_fetch_albums")
 def batch_fetch_albums(mode: str = "missing", run_id: Optional[int] = None) -> dict:
     """Batch task: find each song's album and cover (YouTube Music, then Deezer).
 
@@ -140,7 +139,7 @@ def batch_fetch_albums(mode: str = "missing", run_id: Optional[int] = None) -> d
     return counts
 
 
-@celery.task(name="batch_backfill_duration")
+@task_queue.task(name="batch_backfill_duration")
 def batch_backfill_duration(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -190,7 +189,7 @@ def batch_backfill_duration(
     return {"processed": success + skipped, "success": success, "skipped": skipped}
 
 
-@celery.task(name="batch_detect_album_art_videos")
+@task_queue.task(name="batch_detect_album_art_videos")
 def batch_detect_album_art_videos(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -228,7 +227,7 @@ def batch_detect_album_art_videos(
     return counts
 
 
-@celery.task(name="batch_backfill_vocal_range")
+@task_queue.task(name="batch_backfill_vocal_range")
 def batch_backfill_vocal_range(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -280,7 +279,7 @@ def batch_backfill_vocal_range(
     }
 
 
-@celery.task(name="batch_backfill_loudness")
+@task_queue.task(name="batch_backfill_loudness")
 def batch_backfill_loudness(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -321,7 +320,7 @@ def batch_backfill_loudness(
     }
 
 
-@celery.task(name="batch_backfill_singing_map")
+@task_queue.task(name="batch_backfill_singing_map")
 def batch_backfill_singing_map(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -364,7 +363,7 @@ def batch_backfill_singing_map(
     }
 
 
-@celery.task(name="batch_fetch_artist_images")
+@task_queue.task(name="batch_fetch_artist_images")
 def batch_fetch_artist_images(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -403,7 +402,7 @@ def batch_fetch_artist_images(
     return counts
 
 
-@celery.task(name="batch_align_lyrics")
+@task_queue.task(name="batch_align_lyrics")
 def batch_align_lyrics(mode: str = "missing", run_id: Optional[int] = None) -> dict:
     """Batch task: queue align_song_lyrics for every song a `mode` run selects.
 
@@ -483,7 +482,7 @@ def batch_align_lyrics(mode: str = "missing", run_id: Optional[int] = None) -> d
     }
 
 
-@celery.task(name="batch_sweep_lrc_offsets")
+@task_queue.task(name="batch_sweep_lrc_offsets")
 def batch_sweep_lrc_offsets(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -523,7 +522,7 @@ def batch_sweep_lrc_offsets(
     return {"mode": mode, "processed": sum(counts.values()), **counts}
 
 
-@celery.task(name="batch_check_lyrics_heard")
+@task_queue.task(name="batch_check_lyrics_heard")
 def batch_check_lyrics_heard(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -566,7 +565,7 @@ def batch_check_lyrics_heard(
     return {"mode": mode, "processed": sum(counts.values()), **counts}
 
 
-@celery.task(name="batch_split_long_lyric_lines")
+@task_queue.task(name="batch_split_long_lyric_lines")
 def batch_split_long_lyric_lines(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:
@@ -599,7 +598,7 @@ def batch_split_long_lyric_lines(
     return {"processed": sum(counts.values()), **counts}
 
 
-@celery.task(name="batch_rebuild_artist_credits")
+@task_queue.task(name="batch_rebuild_artist_credits")
 def batch_rebuild_artist_credits(
     mode: str = "preview", run_id: Optional[int] = None
 ) -> dict:
@@ -666,23 +665,27 @@ def _run_on_other_worker(
     """
     import time
 
-    from celery.result import AsyncResult
-
     from ._batch_runs import worker_stopping
 
-    sent = celery.send_task(task_name, args=[song_id], kwargs=kwargs or {}, queue=queue)
-    result = AsyncResult(sent.id, app=celery)
-    while not result.ready():
+    task_id = task_queue.send_task(
+        task_name, args=[song_id], kwargs=kwargs, queue=queue
+    )
+    while True:
+        outcome = task_queue.outcome(task_id)
+        if outcome is None or outcome.finished:
+            break
         if worker_stopping():
             raise WorkerStopping()
         time.sleep(OTHER_WORKER_POLL_SECONDS)
-    try:
-        if result.successful():
-            return str(result.result)
-        logger.warning("%s: song %s failed: %r", task_name, song_id, result.result)
-        return "error"
-    finally:
-        result.forget()
+    if outcome is not None and outcome.status == "done":
+        return str(outcome.result)
+    logger.warning(
+        "%s: song %s failed: %s",
+        task_name,
+        song_id,
+        outcome.error or outcome.status if outcome else "its task is gone",
+    )
+    return "error"
 
 
 def _upgrade_on_audio_worker(song_id: str) -> str:
@@ -697,7 +700,7 @@ def _upgrade_on_audio_worker(song_id: str) -> str:
 REDO_WAIT_SECONDS = 5.0
 
 
-@celery.task(name="batch_redo_ai_lyrics")
+@task_queue.task(name="batch_redo_ai_lyrics")
 def batch_redo_ai_lyrics(mode: str = "missing", run_id: Optional[int] = None) -> dict:
     """Batch task: transcribe songs with AI lyrics again.
 
@@ -734,7 +737,7 @@ def batch_redo_ai_lyrics(mode: str = "missing", run_id: Optional[int] = None) ->
     return {"mode": mode, "processed": sum(counts.values()), **counts}
 
 
-@celery.task(name="batch_upgrade_audio_source")
+@task_queue.task(name="batch_upgrade_audio_source")
 def batch_upgrade_audio_source(
     mode: str = "missing", run_id: Optional[int] = None
 ) -> dict:

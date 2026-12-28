@@ -89,15 +89,13 @@ class TestJobsService:
         )
 
         mock_job_store.get_job.return_value = pending_job
+        mock_job_store.cancel.return_value = True
 
         service = JobsService(job_repository=mock_job_store)
         result = service.cancel_job("pending_job")
 
         assert result is True
-        assert pending_job.status == JobStatus.CANCELLED
-        assert pending_job.error == "Cancelled by user"
-        assert pending_job.completed_at is not None
-        mock_job_store.update.assert_called_once_with(pending_job)
+        mock_job_store.cancel.assert_called_once_with("pending_job")
 
     def test_cancel_job_already_completed(self):
         """Test that cancel_job returns False for already completed jobs."""

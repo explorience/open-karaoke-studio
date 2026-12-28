@@ -14,28 +14,24 @@ This runs on the audio worker's `audio_backfill` queue, which it only takes
 from when `audio` (songs people are adding) is empty.
 """
 
+import logging
 import shutil
 import threading
 from pathlib import Path
 from typing import Optional
 
-from celery.utils.log import get_task_logger
-
-from .celery_app import celery
 from .song_steps import send_song_step
+from .stems import missing_stems, move_stems_into_place
+from .task_queue import task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 AUDIO_BACKFILL_QUEUE = "audio_backfill"
 ENGINE_TYPE = "three_track"
 STAGING_DIR_NAME = ".better_audio"
 
-# What a download and separation leave in a song's folder. A stem the new
-# separation doesn't write (an engine without backing vocals) is removed, so
-# the folder never mixes old and new stems.
+# What a download leaves in a song's folder, besides the stems made from it.
 DOWNLOAD_FILES = ("original.mp3", "original.info.json")
-STEM_FILES = ("vocals.mp3", "instrumental.mp3", "backing_vocals.mp3")
-REQUIRED_STEMS = ("vocals.mp3", "instrumental.mp3")
 
 
 def saved_download_was_audio_only(song_dir: Path) -> Optional[bool]:
@@ -88,22 +84,14 @@ def _move_into_place(staging: Path, song_dir: Path) -> None:
 
     A file the TV is already streaming keeps playing from the old copy.
     """
-    for name in DOWNLOAD_FILES + STEM_FILES:
+    for name in DOWNLOAD_FILES:
         new = staging / name
         if new.exists():
             new.replace(song_dir / name)
-        elif name in STEM_FILES:
-            (song_dir / name).unlink(missing_ok=True)
+    move_stems_into_place(staging, song_dir)
 
 
-@celery.task(
-    name="upgrade_song_audio_source",
-    # Requeued, not lost, when the audio worker stops mid-song: the batch run
-    # waits on this task's result.
-    acks_late=True,
-    reject_on_worker_lost=True,
-    track_started=True,
-)
+@task_queue.task(name="upgrade_song_audio_source")
 def upgrade_song_audio_source(song_id: str) -> str:
     """Download the song again as an audio-only stream and separate it.
 
@@ -157,7 +145,7 @@ def upgrade_song_audio_source(song_id: str) -> str:
                 ),
                 stop_event=threading.Event(),
             )
-        missing = [name for name in REQUIRED_STEMS if not (staging / name).exists()]
+        missing = missing_stems(staging)
         if not success or missing:
             raise RuntimeError(
                 f"Separation failed for song {song_id}"

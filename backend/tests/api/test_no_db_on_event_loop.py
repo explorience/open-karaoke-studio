@@ -15,10 +15,9 @@ is the guard.
 import inspect
 
 from fastapi.dependencies.models import Dependant
-from fastapi.routing import APIRoute
+from tests.routes import api_routes
 
 from app.api.dependencies import get_db
-from app.main import app
 
 
 def _uses_db(dependant: Dependant) -> bool:
@@ -40,9 +39,7 @@ def _async_db_users(dependant: Dependant) -> set:
 
 def _offenders() -> set:
     found = set()
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    for route in api_routes():
         if inspect.iscoroutinefunction(route.endpoint) and _uses_db(route.dependant):
             found.add(_name(route.endpoint))
         found |= _async_db_users(route.dependant)
@@ -69,11 +66,7 @@ FILE_ROUTES = {
 
 
 def test_file_routes_close_their_session_before_sending():
-    routes = {
-        route.path: route
-        for route in app.routes
-        if isinstance(route, APIRoute) and route.path in FILE_ROUTES
-    }
+    routes = {route.path: route for route in api_routes() if route.path in FILE_ROUTES}
     assert set(routes) == FILE_ROUTES
     for path, route in routes.items():
         scopes = [d.scope for d in route.dependant.dependencies if d.call is get_db]

@@ -2431,7 +2431,6 @@ export interface components {
             };
         };
         WorkerStatusResponse: {
-            brokerReachable: boolean;
             workers: string[];
             queues: components["schemas"]["QueueWorkers"][];
         };

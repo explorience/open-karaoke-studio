@@ -107,7 +107,6 @@ ADMIN_PASSWORD=a-long-password
 
 # Development addresses (Docker sets its own in docker-compose.yml)
 DATABASE_URL=postgresql://karaoke_user:karaoke_pass@localhost/karaoke
-CELERY_BROKER_URL=redis://localhost:6379/0
 # LIBRARY_DIR=/path/to/karaoke_library  # defaults to ./karaoke_library
 
 # Docker: proxies whose X-Forwarded-For the API trusts (defaults to the bundled nginx)
@@ -117,9 +116,9 @@ CELERY_BROKER_URL=redis://localhost:6379/0
 # KARAOKE_SUBNET=172.30.250.0/24
 # KARAOKE_PROXY_IP=172.30.250.10
 
-# Docker: the Celery worker's CPU and memory ceiling
-# CELERY_CPU_LIMIT=4
-# CELERY_MEMORY_LIMIT=12G
+# Docker: the worker's CPU and memory ceiling
+# WORKER_CPU_LIMIT=4
+# WORKER_MEMORY_LIMIT=12G
 
 # Docker: link for the entry page's "Watch the demo" button (hidden when unset).
 # A frontend build arg, so rebuild the frontend image after changing it.
@@ -167,8 +166,7 @@ python scripts/init_db.py
 This starts:
 - Frontend dev server (port 5173)
 - Backend API server (port 5123)
-- Celery worker (background jobs)
-- Redis (message broker)
+- Worker (background jobs)
 
 **Production (separate terminals):**
 
@@ -178,10 +176,10 @@ cd backend
 source venv/bin/activate
 uvicorn app.main:app --host 0.0.0.0 --port 5123
 
-# Terminal 2: Celery Worker
+# Terminal 2: Worker
 cd backend
 source venv/bin/activate
-celery -A app.jobs.celery_app worker --loglevel=info
+python -m app.jobs.worker
 
 # Terminal 3: Frontend Build
 cd frontend
@@ -380,14 +378,13 @@ Select device type
 **1. Songs Not Processing**
 
 ```bash
-# Check Celery worker
+# See what the worker is doing (Admin → Overview shows whether it's running)
+tail -f backend/logs/worker.log
+
+# Restart it: Ctrl+C lets the current song finish, then
 cd backend
 source venv/bin/activate
-celery -A app.jobs.celery_app inspect active
-
-# Restart worker
-# Ctrl+C to stop, then:
-celery -A app.jobs.celery_app worker --loglevel=info
+python -m app.jobs.worker
 ```
 
 **2. No Lyrics Found**
@@ -447,7 +444,7 @@ python scripts/init_db.py
 **High CPU Usage:**
 - Normal during audio processing
 - Reduce concurrent jobs
-- Adjust Celery worker count
+- Change how many tasks a lane runs at once (`LANES` in `backend/app/jobs/task_queue.py`)
 
 ### Getting Help
 

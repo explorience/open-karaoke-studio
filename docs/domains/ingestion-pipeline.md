@@ -26,16 +26,16 @@ flowchart TB
         JobsSvc["JobsService"]
     end
 
-    subgraph Broker["Redis"]
+    subgraph Queue["tasks table"]
         QA(["queue: audio<br/>then audio_backfill"])
         QE(["queue: enrichment"])
         QL(["queue: lyrics<br/>then lyrics_backfill"])
     end
 
-    subgraph Worker["Celery workers (separate processes)"]
-        Audio["audio worker<br/>concurrency=1"]
-        Enrich["enrichment worker<br/>concurrency=3"]
-        Lyrics["lyrics worker<br/>concurrency=1"]
+    subgraph Worker["Worker (a supervisor and one process per lane)"]
+        Audio["audio lane<br/>1 at a time"]
+        Enrich["enrichment lane<br/>3 at a time"]
+        Lyrics["lyrics lane<br/>1 at a time"]
     end
 
     Engines["separation_engines/<br/>Demucs · Roformer · three_track"]
@@ -63,8 +63,9 @@ flowchart TB
     style DB fill:#2d3748,color:#fff
 ```
 
-The single most important structural fact: **the API process and the Celery workers do not
-share memory, and there is no pub/sub between them.** Everything the UI knows about a running
+The single most important structural fact: **the API process and the worker do not
+share memory, and nothing pushes messages between them.** The API queues work by writing a row to
+the `tasks` table, and the worker reads it from there. Everything the UI knows about a running
 job it learns by polling the API process, which reads the `jobs` table. See
 [How progress actually reaches the UI](#how-progress-actually-reaches-the-ui).
 
@@ -83,7 +84,7 @@ job it learns by polling the API process, which reads the `jobs` table. See
 | `POST /api/songs/{id}/replace-upload` | admin | Upload an MP3 for an existing song, queues `process_audio_job`. `400` for a file that isn't an MP3 |
 | `POST /api/songs/{id}/reprocess` | admin | Re-separate the song's existing `original.mp3` with another engine, queues `process_audio_job` |
 | `GET /api/jobs`, `/api/jobs/status`, `/api/jobs/{id}` | admin | Read job state |
-| `POST /api/jobs/{id}/cancel` | admin | Revokes the Celery task (`SIGTERM`) and marks the job cancelled |
+| `POST /api/jobs/{id}/cancel` | admin | Takes the job off the queue, or stops it if it has started, and marks it cancelled |
 
 Files: [api/youtube.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/youtube.py),
 [api/youtube_music.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/youtube_music.py),
@@ -105,18 +106,17 @@ sequenceDiagram
     participant FE as useSongCreation
     participant API as FastAPI
     participant DB as Database
-    participant R as Redis
-    participant W as audio worker
+    participant R as tasks table
+    participant W as audio lane
     participant E as Separation engine
-    participant EW as enrichment/lyrics workers
+    participant EW as enrichment/lyrics lanes
 
     U->>FE: picks a search result
     FE->>API: POST /api/songs/from-youtube (video_id, title, artists)
     API->>API: enforce_demo_download_quota → 429 if over
     API->>DB: insert song (status "processing"), or restart its failed copy
-    API->>DB: insert job (PENDING, progress 0)
+    API->>DB: insert job (PENDING, progress 0, task_id)
     API->>R: send_task process_youtube_job
-    API->>DB: save job.task_id
     API-->>FE: 202 { songId, jobId }
     API-)FE: ws job_created (fires once, from the API process)
 
@@ -152,55 +152,78 @@ because the row and its job are made in the same request.
 
 ### Queueing (`YouTubeService.download_and_process_async`)
 
-[services/youtube_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/youtube_service.py) does five things, in
+[services/youtube_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/youtube_service.py) does four things, in
 this order, and the order matters:
 
 1. Normalises the input — accepts either a bare video ID or a full URL.
 2. Ensures a `songs` row exists, creating a minimal one (`source: "youtube"`) if not.
-3. Creates the `jobs` row **before** dispatching to Celery, then re-reads it to confirm the
-   write landed. This is deliberate: the worker's first act is `JobRepository.get_by_id`, and a
+3. Creates the `jobs` row, with the id its task will have, **before** queuing the task, then
+   re-reads it to confirm the write landed. This is deliberate: the worker's first act is `JobRepository.get_by_id`, and a
    task that outruns its own job row is the classic race here (`process_audio_job` still carries
    a three-attempt exponential retry for exactly that reason).
-4. `celery.send_task("process_youtube_job", …)`.
-5. Writes `task_id` back onto the job so `POST /api/jobs/{id}/cancel` can revoke it.
+4. `task_queue.send_task("process_youtube_job", …)`. The job's `task_id` is how
+   `POST /api/jobs/{id}/cancel` finds the task.
 
 The API layer then broadcasts `job_created` on `/ws/jobs` — the one and only real server-push
 event in this pipeline, because it happens inside the API process.
 
 ### Workers and queues
 
-Three workers, started by [celery_workers.sh](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/celery_workers.sh) in dev (via `run_celery.sh`) and in the prod
-`celery` container alike, consuming queues routed by task name in
-[jobs/celery_app.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/celery_app.py):
+[`python -m app.jobs.worker`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/worker.py)
+is the whole background worker, in dev (through `run_worker.sh`) and in the prod `worker`
+container alike. It's a small supervisor that runs one process per **lane**, and each lane
+([jobs/lane.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lane.py)) runs the
+tasks on its own queues. Tasks are routed by name in
+[jobs/task_queue.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/task_queue.py):
 
-| Worker | Concurrency | Queues | Tasks |
+| Lane | At a time | Queues | Tasks |
 |---|---|---|---|
 | `audio` | 1 | `audio`, then `audio_backfill` | `process_youtube_job`, `process_audio_job` on `audio`; a library run's `upgrade_song_audio_source` on `audio_backfill` |
 | `lyrics` | 1 | `lyrics`, then `lyrics_backfill` | `align_song_lyrics`: a new song's or a person's on `lyrics`, a library run's on `lyrics_backfill`. `redo_song_lyrics` the same way |
-| `enrichment` | 3 | `enrichment` | artwork, loudness, singing map, vocal range, album-art video, fingerprint, artist credits, `update_song_step`, all `batch_*`, and — by falling through to the default queue — `prefetch_song_lyrics` |
+| `enrichment` | 3 | `enrichment` | artwork, loudness, singing map, vocal range, album-art video, fingerprint, artist credits, `update_song_step`, all `batch_*`, and `prefetch_song_lyrics`: anything not routed elsewhere |
 
 The split follows one rule: what a song needs before it can be sung (separation, then lyrics)
-has a worker to itself, and everything that can finish after the song is playable waits on
+has a lane to itself, and everything that can finish after the song is playable waits on
 `enrichment`. A new song's alignment starts as soon as `vocals.mp3` exists, while separation is
-still writing the backing vocals, and never queues behind a slow vocal range check.
+still writing the backing vocals, and never queues behind a slow vocal range check. One separation
+and one alignment at most share the GPU.
 
-Two settings make the audio and lyrics workers' queue order a real priority:
+**The queue is a table.** Each task is a row in `tasks`: its name and arguments, queue, status,
+when it may start, how often it was retried, and how it ended.
 
-- `queue_order_strategy: "sorted"` (a broker transport option) makes a worker check its queues
-  in name order on every fetch, so `audio` is always tried before `audio_backfill` and `lyrics`
-  before `lyrics_backfill`. Celery's
-  default rotates between them.
-- `--disable-prefetch` makes a worker fetch only when it has a free slot. Otherwise it would
-  hold the next backfill task in reserve, ahead of anything that arrives later.
+```mermaid
+stateDiagram-v2
+    [*] --> queued: send_task
+    queued --> running: a lane claims it
+    running --> done
+    running --> failed: it raised
+    running --> queued: retry later, or its process died once
+    queued --> cancelled
+    running --> cancelled: its process is killed
+    done --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
 
-`audio` and `lyrics` are pinned to `concurrency=1` so at most one separation and one alignment
-share the GPU. All workers run `--without-gossip --without-mingle` (single box, and gossip
-heartbeats were producing false "missed heartbeat" warnings when a heavy task starved the GIL).
-Celery also forces the `spawn` multiprocessing start method, which CUDA requires.
+A free slot looks for work every half second. It locks the next row with
+`SELECT … FOR UPDATE SKIP LOCKED` and marks it running, so two slots never take the same task. A
+lane empties its first queue before it looks at its second, so a new song always goes ahead of a
+library run. Finished rows are deleted after 7 days.
 
-All of a worker's tasks are threads in one process, so a task that holds the GIL for long
-freezes the rest: its other tasks stall, and the worker can't answer pings, so the admin page
-shows its queue with nobody serving it. Vocal range detection is the one that does this:
+The `jobs` table is separate: that's what people see of a song's processing, and `jobs.task_id`
+names the task doing it.
+
+One worker runs per database, held by a PostgreSQL advisory lock. A second one waits for the first
+to stop, since it would otherwise take the first one's running tasks for interrupted.
+The lock goes with its connection, so the supervisor checks it every 5 seconds and takes it back if
+PostgreSQL restarted. If another worker got there first, this one kills its lanes and exits.
+
+A task whose process died is tried once more, then failed. In a lane that runs several, the tasks
+that were running together are retried one at a time, so the one that crashes doesn't fail the
+others.
+
+All of a lane's tasks are threads in one process, so a task that holds the GIL for long
+freezes the lane's other tasks. Vocal range detection is the one that does this:
 librosa's `pyin` runs numba loops that never release the GIL, for about a minute per song.
 `detect_vocal_range` in [services/audio.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/audio.py) therefore runs it in a child process,
 [services/vocal_range_child.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/vocal_range_child.py), started by file path with `python -I` so
@@ -266,15 +289,14 @@ saved. It never fails the request, and it skips a song that isn't `processed`, w
 is still doing all of this.
 
 **Which steps.** Each batch job in [batch_jobs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/batch_jobs.py) can name a
-`song_task`, the Celery task that does the job for one song. A song in the job's `missing` set
+`song_task`, the task that does the job for one song. A song in the job's `missing` set
 (the same filter the library-wide run selects with) gets `update_song_step`, which checks
 again when it starts, so a song queued twice in a row is done once.
 
 A song's own pipeline sends the same task with `force`, and it always runs. Both senders go
 through `send_song_step` ([song_steps.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/song_steps.py)),
-which keeps a Redis key per song and step from the moment it's sent until the task finishes
-(expiring after an hour if a worker died). The queue-time update skips a step whose key is
-there: a song processed moments ago, whose pipeline's loudness and singing map are still on the
+which marks the task with a key for its song and step (`tasks.dedupe_key`). The queue-time update
+skips a step that has a task with that key queued or running: a song processed moments ago, whose pipeline's loudness and singing map are still on the
 way, isn't measured twice. The pipeline sends loudness and the singing map before it marks the
 song `processed`, so a song can't be queued to sing in between without them being on the way.
 
@@ -309,45 +331,54 @@ up can land after it has started. The words are the same; their timing shifts mi
 
 ### When a worker stops
 
-Native code in the GPU tasks (PyTorch's CUDA library) can segfault, which kills the worker
-process outright: no Python exception, no task failure, nothing in the Celery log. The kernel log
-(`journalctl -k`) and `coredumpctl` show it. Two things recover from it:
+Native code in the GPU tasks (PyTorch's CUDA library) can segfault, which kills the lane's process
+outright: no Python exception, no task failure. The log says which lane died and with what exit
+code, and `faulthandler` prints where each thread was. The other lanes and the supervisor, which
+loads no audio or GPU code, carry on. What happens next:
 
-- **The worker restarts.** `celery_workers.sh` runs each worker in its own restart loop, five
-  seconds after it exits; Ctrl-C (or the container stopping) stops the loops and the workers
-  together. Each loop waits for its worker to exit, so the script runs until the workers are gone.
-- **Its jobs fail.** The task a dead worker was running had already left the broker, so nothing
-  would ever finish its job row. When a worker starts, a `worker_ready` handler in
-  [jobs/celery_app.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/celery_app.py)
-  calls `fail_interrupted_jobs` in
+- **The lane restarts** five seconds later, and settles what it was running before it takes
+  anything new (`recover` in lane.py).
+- **Its task is tried once more.** `recover_tasks` in
   [utils/cleanup_jobs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/utils/cleanup_jobs.py)
-  for the queues it consumes. It fails started jobs (`downloading`, `processing`) whose step runs
-  on those queues: `download` and `separate` on `audio`, `align` on `lyrics` and `lyrics_backfill`. A failed download or
-  separation marks the song `error` too; a failed alignment leaves the song playable with the
-  lyrics it already had. Pending jobs are left alone, since their messages are still in the broker.
-- **Its batch runs carry on.** The same handler calls `resume_interrupted_runs` in
+  puts it back on the queue. If the process dies on it again, the task and its job fail: a failed
+  download or separation marks the song `error` too, and a failed alignment leaves the song playable
+  with the lyrics it already had.
+- **Jobs nobody will finish fail.** `fail_interrupted_jobs` does the same for an unfinished job on
+  the lane's queues that has no queued or running task behind it.
+- **Its batch runs carry on.** The lane also calls `resume_interrupted_runs` in
   [jobs/_batch_runs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/_batch_runs.py)
-  when the worker consumes `enrichment`, where every `batch_*` task runs. Each run that is
-  `interrupted`, or still `running` (its task died with the old worker), has its task queued
+  when it serves `enrichment`, where every `batch_*` task runs. Each run that is
+  `interrupted`, or still `running` (its task died with the old process), has its task queued
   again. A run saves the ids it works through (`batch_runs.item_ids`) when it starts, and a
   resumed task skips the first `done + failed` of them. Before each song the task records it
-  (`item_started`). If that song is the next one unhandled when the run resumes, the worker died
+  (`item_started`). If that song is the next one unhandled when the run resumes, the process died
   on it (a CUDA segfault, say): it's counted failed, added to `crashed_item_ids`, and skipped, so
-  one song can't crash every worker that picks the run up. The admin Background jobs page shows
+  one song can't crash every process that picks the run up. The admin Background jobs page shows
   how many of a run's failures crashed the worker. Runs that don't go song by song save no
   ids and start over: lyrics alignment's queueing step, and the artist credits rebuild (one
   transaction, its MusicBrainz lookups cached on disk). A lyrics alignment run already waiting on
-  its songs' jobs has nothing to resume and is skipped. This assumes one enrichment worker: a
-  second one started alongside would queue the first one's running runs again.
+  its songs' jobs has nothing to resume and is skipped.
 
-A stop on purpose goes through Celery's warm shutdown, which waits for every running task:
-the thread pool can't stop a task part-way. A batch task is one task for the whole library,
-so between songs it checks Celery's shutdown flags (`worker_stopping`). Once they are set, it
-stops and marks its run `interrupted`, and the wait is one song. The vocal range child and the
-loudness `ffmpeg` start in their own session, so a Ctrl-C in the terminal lets the current
-song finish instead of killing it. A second Ctrl-C makes `celery_workers.sh` kill the workers
-outright (`SIGKILL`); that is the same as a crash, and the next start recovers it the same way.
-In prod, `docker stop` sends `SIGKILL` after its grace period, with the same result.
+**Cancelling a running job** kills its lane's process, which also frees the GPU memory it held. The
+API marks the task `cancel_requested`; within about half a second the supervisor kills the process
+with anything it started (ffmpeg, say), settles the task and its job, and starts the lane again.
+That's only for `audio` and `lyrics`, which run one task at a time: on `enrichment` two other tasks
+would die with it. Until the task is settled its row stays `running`, even if it reached its end or
+asked for a retry, and the lane claims nothing, so the kill can't hit the next song.
+
+**Separating a playable song again** makes the new stems in `.new_stems` inside the song's folder
+and moves them over the old ones once they're all there ([`jobs/stems.py`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/stems.py)).
+Its lyrics are aligned after the move. Cancelling it leaves the song playable with the stems it had.
+A song counts as playable when its `engine_type` is set (cleared when its audio is replaced) and its
+vocals and instrumental exist.
+
+**A stop on purpose** (Ctrl-C, or `docker stop`) lets every running task finish. The supervisor
+tells each lane to stop, and a lane takes nothing new. A batch task is one task for the whole
+library, so between songs it checks `worker_stopping`. Once that's set, it stops and marks its run
+`interrupted`, and the wait is one song. A second Ctrl-C kills the lanes outright; that is the same
+as a crash, and the next start recovers it the same way. In prod, `docker stop` sends `SIGKILL`
+after its grace period, with the same result. If the supervisor itself is killed, its lanes notice
+and end at once.
 
 A run's row is the only sign its worker died, so reading the admin job lists marks a `running`
 run that hasn't reported for 15 minutes `interrupted`. If its worker turns out to be alive, its
@@ -358,32 +389,31 @@ Pausing a running run marks it `pausing`; before its next song the task sees tha
 reads the row), marks it `paused`, and gives back the GPU memory it used
 (`release_gpu_memory_now` in
 [gpu_idle_cleanup.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/gpu_idle_cleanup.py)
-instead of the 30-minute idle timeout; the CUDA context stays with the worker). A paused run
+instead of the 30-minute idle timeout; the CUDA context stays with the process). A paused run
 isn't resumed when a worker starts, and a `pausing` run whose worker restarted is marked
 `paused`. **Resume** queues the task again and it carries on from its saved ids. A lyrics
 alignment run waiting on its songs pauses by taking the queued ones off the queue, and the
-`release_gpu_memory` task on the `lyrics` queue frees the lyrics worker's memory after the song
+`release_gpu_memory` task on the `lyrics` queue frees the lyrics lane's memory after the song
 it's aligning; Resume queues those songs again. The alignment task can't stop while it is still
 queuing songs, so a Pause pressed then takes effect when it has queued the last one
 (`RunTracker.hand_off`). The artist credits rebuild is one transaction and can't pause.
 
-Taking a task off the queue means revoking it, and a revoke only lives in the memory of the
-workers running at that moment: a worker that was down, or restarts before it reaches the
-message, would run the task anyway. Two checks cover that:
+Taking a task off the queue marks its row `cancelled`, but a lane may have claimed it a moment
+before. Two checks cover that:
 
 - **One task per run.** Whoever queues a run's task saves the task's id on the row first
   (`queue_run_task` in
   [_batch_runs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/_batch_runs.py)).
   A task that finds another id there stops without touching the run. So a run paused while
-  queued and then resumed is worked once, even if the old task turns up as well.
+  queued and then resumed is worked once, even if the old task had just started.
 - **One task per alignment.** `align_song_lyrics` runs only while its job row still names it
   (`alignment_is_still_wanted` in
   [lyrics_dispatch.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lyrics_dispatch.py)).
   A paused or stopped run deletes its songs' rows, so their tasks align nothing if they run.
 
-::: tip Operational gotcha
-Celery does not hot-reload — restart it after editing anything under `backend/app/jobs/` or the
-services it imports.
+::: tip In development
+`run_worker.sh` passes `--reload`: after a change to the backend's code, each lane restarts once it
+has finished the task it's on.
 :::
 
 ### Inside `process_youtube_job`
@@ -652,9 +682,8 @@ go first and only one separation is on the GPU. It:
 
 Lyrics and word timing are kept: it's the same video, so the singing happens at the same
 moments. A download or separation that fails raises, the staging folder is removed, and the
-song keeps its old files. The task is `acks_late` with `reject_on_worker_lost`, so an audio
-worker that stops mid-song gets the message back instead of losing it. When the enrichment
-worker stops while a song is on the audio worker, the run is interrupted; that song still
+song keeps its old files. If the audio lane dies mid-song, the song is started once more. When the
+enrichment lane stops while a song is on the audio lane, the run is interrupted; that song still
 finishes, but the resumed run counts it failed.
 
 ## How progress actually reaches the UI
@@ -662,15 +691,15 @@ finishes, but the resumed run counts it failed.
 This is the part most likely to surprise you, and it's worth stating bluntly:
 **there is no live progress push.** The relevant code is a documented no-op:
 
-> `jobs/_events.py::broadcast_job_event` — *"Intentionally a no-op. This runs in the Celery
+> `jobs/_events.py::broadcast_job_event` — *"Intentionally a no-op. This runs in the
 > worker process, which has no WebSocket connections of its own … and there is no cross-process
-> broadcast mechanism (no Redis pub/sub) between them."*
+> broadcast mechanism between them."*
 
 What happens instead:
 
 ```mermaid
 sequenceDiagram
-    participant W as Celery worker
+    participant W as Worker
     participant DB as jobs table
     participant API as API process
     participant S as jobsWebSocketService
@@ -747,8 +776,8 @@ still surfaces, because its row is kept with the error.
 - **Enrichment failures are invisible.** Every `send_task` is fire-and-forget with no result
   check; the pipeline reports `COMPLETED` whether or not artwork, fingerprinting, or lyrics
   alignment ever ran.
-- **Cancelled ≠ removed.** Cancellation deletes the audio directory but leaves the song row with
-  `status = "error"`, so the library keeps a dud entry. Failed rows are at least out of the way:
+- **Cancelled ≠ removed.** Cancelling a song that was never finished leaves its files and its row,
+  with `status = "error"`, so the library keeps a dud entry. Failed rows are at least out of the way:
   the songbook endpoints (`GET /api/songs`, `/search`, `/artists`, `/shows`, `/by-artist`,
   `/by-show`) filter them out via `in_songbook()`, adding the song again restarts the row, and
   admins see them in Library Audit.

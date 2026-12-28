@@ -1,7 +1,3 @@
 """
-Asynchronous job processing for Open Karaoke Studio.
+Background jobs: the task queue, the worker that runs it, and the tasks.
 """
-
-from .celery_app import celery
-
-__all__ = ["celery"]

@@ -204,8 +204,8 @@ def sample_metadata():
 
 
 @pytest.fixture
-def mock_celery_task():
-    """Mock Celery task for async testing"""
+def mock_queued_task():
+    """Mock queued task for async testing"""
     mock_job = Mock()
     mock_job.delay.return_value.id = "job-123-456"
     return mock_job

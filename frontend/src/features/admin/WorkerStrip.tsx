@@ -2,17 +2,17 @@ import React from "react";
 import { cn } from "@/lib/utils";
 import { useWorkerStatus } from "./hooks/useBatchJobs";
 
-/** One chip per Celery queue: is a worker serving it? */
+/** One chip per job queue: is a worker serving it? */
 const WorkerStrip: React.FC = () => {
   const { data, isLoading } = useWorkerStatus();
 
   if (isLoading) {
     return <p className="text-sm text-foreground-dim">Checking workers…</p>;
   }
-  if (!data?.brokerReachable) {
+  if (!data) {
     return (
       <p className="w-fit rounded bg-destructive px-3 py-1 text-sm text-destructive-foreground">
-        Can't reach the job queue (Redis), so nothing here will run.
+        Couldn't check the workers.
       </p>
     );
   }

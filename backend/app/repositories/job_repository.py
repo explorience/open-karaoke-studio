@@ -184,6 +184,19 @@ class JobRepository:
             logger.error("Error getting in-flight jobs: %s", e, exc_info=True)
             return []
 
+    def cancel(self, job_id: str) -> bool:
+        """Mark a job cancelled, and its unfinished song with it. False when
+        there's no such job."""
+        from app.utils.cleanup_jobs import settle_cancelled_job
+
+        with self.get_db_session() as session:
+            db_job = session.get(DbJob, job_id)
+            if db_job is None:
+                return False
+            settle_cancelled_job(session, db_job)
+            session.commit()
+            return True
+
     def delete_job(self, job_id: str) -> bool:
         """Delete a job from the database."""
         try:

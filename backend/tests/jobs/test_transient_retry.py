@@ -1,7 +1,7 @@
 """Transient processing failures (full GPU, network blip) retry instead of failing.
 
 Runs process_youtube_job against the throwaway test database, mocking only
-the download, the separation engine, and Celery dispatch.
+the download, the separation engine, and queuing other tasks.
 """
 
 import uuid
@@ -9,13 +9,13 @@ from unittest.mock import Mock, patch
 
 import pytest
 import torch
-from celery.exceptions import Retry
 
 from app.db.database import get_db_session
-from app.db.models import Job, JobStatus
+from app.db.models import Job, JobStatus, JobStep
 from app.exceptions import ServiceError
 from app.jobs.audio_tasks import TRANSIENT_RETRY_DELAYS, process_youtube_job
 from app.jobs.exceptions import is_transient_processing_error
+from app.jobs.task_queue import Request, Retry
 from app.repositories import JobRepository
 from app.repositories.song_repository import SongRepository
 
@@ -70,9 +70,8 @@ def pipeline(song_and_job):
             "app.services.youtube_service.YouTubeService", return_value=youtube_service
         ),
         patch("app.jobs.audio_tasks.run_separation_with_fallback") as separation,
-        patch("app.jobs.audio_tasks.celery.send_task") as send_task,
+        patch("app.jobs.audio_tasks.task_queue.send_task") as send_task,
         patch.object(process_youtube_job, "retry", side_effect=Retry()) as retry,
-        patch.object(process_youtube_job, "update_state"),
         patch("torch.cuda.empty_cache"),
     ):
         yield Mock(
@@ -83,12 +82,13 @@ def pipeline(song_and_job):
         )
 
 
-def _run(job_id, retries=0):
-    process_youtube_job.push_request(retries=retries)
-    try:
-        return process_youtube_job.run(job_id, VIDEO_ID, METADATA)
-    finally:
-        process_youtube_job.pop_request()
+def _run(job_id, retries=0, crashes=0):
+    return process_youtube_job.run_as(
+        Request(id="task-1", retries=retries, crashes=crashes),
+        job_id,
+        VIDEO_ID,
+        METADATA,
+    )
 
 
 def _song_status(song_id):
@@ -111,20 +111,40 @@ def test_gpu_out_of_memory_schedules_a_retry(song_and_job, pipeline):
     assert "trying again" in job.status_message
 
 
-def test_retry_reuses_the_downloaded_audio(song_and_job, pipeline):
+def _reached_separation(job_id):
+    job = JobRepository().get_by_id(job_id)
+    job.step = JobStep.SEPARATE
+    JobRepository().update(job)
+
+
+@pytest.mark.parametrize("attempt", [{"retries": 1}, {"crashes": 1}])
+def test_a_second_attempt_reuses_the_downloaded_audio(song_and_job, pipeline, attempt):
     song_id, job_id, library = song_and_job
+    _reached_separation(job_id)
     (library / song_id).mkdir(parents=True)
     (library / song_id / "original.mp3").write_bytes(b"fake")
     pipeline.separation.return_value = (True, "three_track")
 
     with patch("librosa.get_duration", return_value=191.0):
-        result = _run(job_id, retries=1)
+        result = _run(job_id, **attempt)
 
     assert result["status"] == "success"
     pipeline.youtube.download_video.assert_not_called()
     dispatched = [c.args[0] for c in pipeline.send_task.call_args_list]
     assert "fingerprint_single_song" not in dispatched
     assert _song_status(song_id)[0] == "processed"
+
+
+def test_a_download_cut_short_is_started_over(song_and_job, pipeline):
+    song_id, job_id, library = song_and_job
+    (library / song_id).mkdir(parents=True)
+    (library / song_id / "original.mp3").write_bytes(b"half a file")
+    pipeline.separation.return_value = (True, "three_track")
+
+    with patch("librosa.get_duration", return_value=191.0):
+        _run(job_id, crashes=1)
+
+    pipeline.youtube.download_video.assert_called_once()
 
 
 def test_first_attempt_always_downloads(song_and_job, pipeline):

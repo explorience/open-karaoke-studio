@@ -57,7 +57,7 @@ export const STEP_COPY: Partial<Record<TourStep, StepCopy>> = {
   wheel: {
     title: "Your song is getting ready",
     body: "It's being downloaded and the singer's voice is being taken out, and you can watch it happen in the corner. Meanwhile, spin the wheel: scroll, or use the arrow keys.",
-    how: "A Celery worker downloads the audio, separates the vocals on the GPU with Demucs and Roformer models, then times the lyrics. Progress reaches every screen over a WebSocket.",
+    how: "A background worker downloads the audio, separates the vocals on the GPU with Demucs and Roformer models, then times the lyrics. Progress reaches every screen over a WebSocket.",
     docsPage: "architecture.html#processing-pipeline",
     // Under the list, in its column: beside it, the card would cover the
     // wheel the visitor is being asked to spin.
@@ -122,7 +122,7 @@ export const FALLBACK_COPY: Record<FallbackReason, FallbackCopy> = {
   busy: {
     title: "It's busy right now",
     body: "Other songs are ahead of yours, so it'll take a few minutes. Yours keeps going. Sing this one while you wait:",
-    how: "Vocal separation runs one song at a time on a shared GPU, so songs wait their turn in the Celery queue.",
+    how: "Vocal separation runs one song at a time on a shared GPU, so songs wait their turn in a job queue.",
     docsPage: "architecture.html#processing-pipeline",
   },
   failed: {
@@ -139,7 +139,6 @@ export const END_COPY = {
   stack: [
     "FastAPI",
     "React 19 + TypeScript",
-    "Celery + Redis",
     "Demucs and Roformer vocal separation",
     "WebSockets",
     "PostgreSQL",

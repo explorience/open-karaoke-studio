@@ -1,11 +1,11 @@
 """Progress reporting from a batch task to its batch_runs row, and resuming it.
 
-A batch task works through a whole library in one Celery task. Two things
+A batch task works through a whole library in one task. Two things
 make that safe to stop:
 
 - Between songs, the task checks whether its worker is shutting down, and if
   so stops there and marks its run interrupted. Without this, a shutdown waits
-  for every song left: the thread pool can't stop a running task.
+  for every song left.
 - The run saves the ids it works through when it starts. When the enrichment
   worker starts again, resume_interrupted_runs queues the task again for every
   run that was interrupted or whose worker died, and the task carries on after
@@ -19,12 +19,10 @@ returns. Resume queues the task again, and it carries on from the saved ids.
 A paused run stays paused across worker restarts.
 """
 
+import logging
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, Generator, Iterable, Iterator, Optional, TypeVar
-
-from celery import uuid
-from celery.utils.log import get_task_logger
 
 from app.repositories.batch_run_repository import (
     RunNotActive,
@@ -32,39 +30,20 @@ from app.repositories.batch_run_repository import (
     RunTakenOver,
 )
 
-logger = get_task_logger(__name__)
+from .lane import worker_stopping
+from .task_queue import DEFAULT_QUEUE, current_request, new_task_id, task_queue
 
-# Batch tasks are routed here (task_routes in celery_app); only the worker
-# consuming it can have been running them.
-BATCH_QUEUE = "enrichment"
+logger = logging.getLogger(__name__)
+
+# Batch tasks go on this queue; only the lane serving it can have been
+# running them.
+BATCH_QUEUE = DEFAULT_QUEUE
 
 T = TypeVar("T")
 
 
 class WorkerStopping(Exception):
     """The worker is shutting down; the run stops between songs."""
-
-
-def worker_stopping() -> bool:
-    """Whether this worker has started a warm or cold shutdown.
-
-    Celery sets these from its signal handlers. A warm shutdown sets
-    should_stop to the exit code, 0, so test against None and False.
-    """
-    from celery.worker import state
-
-    return any(
-        flag is not None and flag is not False
-        for flag in (state.should_stop, state.should_terminate)
-    )
-
-
-def _current_task_id() -> Optional[str]:
-    """The id of the Celery task this is running in; None outside one."""
-    from celery import current_task
-
-    request = getattr(current_task, "request", None)
-    return getattr(request, "id", None)
 
 
 def queue_run_task(repo: Any, run: Any, task_name: str) -> str:
@@ -76,11 +55,11 @@ def queue_run_task(repo: Any, run: Any, task_name: str) -> str:
     of a task that never existed, which no task can match; callers close or
     pause the run then, and the next queue_run_task replaces it.
     """
-    from app.jobs.celery_app import celery
-
-    task_id = uuid()
+    if run.task_id:
+        task_queue.cancel(run.task_id)
+    task_id = new_task_id()
     repo.set_task_id(run, task_id)
-    celery.send_task(
+    task_queue.send_task(
         task_name, kwargs={"mode": run.mode, "run_id": run.id}, task_id=task_id
     )
     return task_id
@@ -102,7 +81,7 @@ class RunTracker:
     def __init__(self, run_id: Optional[int]):
         self.run_id = run_id
         self.handed_off = False
-        self.task_id = _current_task_id()
+        self.task_id = current_request().id
 
     def begin(self, select: Callable[[], list]) -> list:
         """The ids this run works through, starting the run.
@@ -168,7 +147,7 @@ class RunTracker:
     def hand_off(self, job_ids: list[str], task_ids: list[str]) -> None:
         """Leave the run open, waiting on these jobs, when the task returns.
 
-        `task_ids` are the Celery tasks behind the jobs. If someone pressed
+        `task_ids` are the tasks behind the jobs. If someone pressed
         Pause while the task was queuing them, they come straight back off
         the queue and the run is paused, as if Pause had come a moment later.
         """

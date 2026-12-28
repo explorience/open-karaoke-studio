@@ -91,7 +91,7 @@ def test_fixing_one_line_keeps_the_flag(client):
     song_id = _transcribed_song(client)
 
     with patch("app.services.file_service.FileService.get_vocals_path") as path, patch(
-        "app.jobs.celery_app.celery.send_task"
+        "app.jobs.task_queue.task_queue.send_task"
     ):
         path.return_value.exists.return_value = False
         resp = client.post(

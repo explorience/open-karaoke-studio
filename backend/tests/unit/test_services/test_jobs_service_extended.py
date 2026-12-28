@@ -68,25 +68,14 @@ def test_cancel_job_already_cancelled_returns_false(service, mock_repo):
     assert service.cancel_job("job-1") is False
 
 
-def test_cancel_job_with_task_id_revokes_celery(service, mock_repo):
-    job = _make_mock_job(status=JobStatus.PENDING, task_id="celery-abc")
+def test_cancel_job_stops_its_task(service, mock_repo):
+    job = _make_mock_job(status=JobStatus.PROCESSING, task_id="task-abc")
     mock_repo.get_job.return_value = job
-    with patch("app.services.jobs_service.celery") as mock_celery:
-        result = service.cancel_job("job-1")
-    assert result is True
-    mock_celery.control.revoke.assert_called_once_with(
-        "celery-abc", terminate=True, signal="SIGTERM"
-    )
-
-
-def test_cancel_job_celery_failure_still_cancels_job(service, mock_repo):
-    job = _make_mock_job(status=JobStatus.PENDING, task_id="celery-abc")
-    mock_repo.get_job.return_value = job
-    with patch("app.services.jobs_service.celery") as mock_celery:
-        mock_celery.control.revoke.side_effect = Exception("Celery error")
-        result = service.cancel_job("job-1")
-    assert result is True
-    assert job.status == JobStatus.CANCELLED
+    mock_repo.cancel.return_value = True
+    with patch("app.services.jobs_service.task_queue") as mock_queue:
+        assert service.cancel_job("job-1") is True
+    mock_queue.cancel.assert_called_once_with("task-abc", running=True)
+    mock_repo.cancel.assert_called_once_with("job-1")
 
 
 def test_delete_job_delegates_to_repo(service, mock_repo):
