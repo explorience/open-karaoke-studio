@@ -224,7 +224,7 @@ def test_the_task_records_how_it_went_on_the_fix():
     fix_id = _pending_fix(song_id)
 
     with _vocals_exist(), _aligning({"words": HEARD}):
-        result = align_lyrics_words.run(
+        result = align_lyrics_words(
             song_id, 1, LINES, SPANS, [], ALIGNED_AT, fix_id=fix_id, fix_text=LINES[0]
         )
 
@@ -242,7 +242,7 @@ def test_a_superseded_run_doesnt_leave_the_fix_pending():
     fix_id = _pending_fix(song_id)
 
     with _vocals_exist(), _aligning({"words": HEARD}) as align:
-        result = align_lyrics_words.run(
+        result = align_lyrics_words(
             song_id,
             1,
             LINES,
@@ -263,7 +263,7 @@ def test_a_superseded_run_leaves_a_fix_edited_again_to_the_newer_run():
     fix_id = _pending_fix(song_id, new_text="I'm going no way, fast")
 
     with _vocals_exist(), _aligning({"words": HEARD}):
-        result = align_lyrics_words.run(
+        result = align_lyrics_words(
             song_id,
             1,
             LINES,

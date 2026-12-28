@@ -76,12 +76,12 @@ def _stored(song_id: str) -> DbSong:
 
 @contextmanager
 def _vocals(exist=True):
-    """Vocals on disk (or not), and the Celery send captured."""
+    """Vocals on disk (or not), and the task it sends captured."""
     with patch("app.services.file_service.FileService.get_vocals_path") as path, patch(
-        "app.jobs.celery_app.celery.send_task"
+        "app.jobs.task_queue.task_queue.send_task"
     ) as send:
         path.return_value.exists.return_value = exist
-        send.return_value.id = "task-1"
+        send.return_value = "task-1"
         yield send
 
 

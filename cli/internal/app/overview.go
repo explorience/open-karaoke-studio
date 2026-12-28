@@ -31,7 +31,7 @@ func renderTabBar(activeTab int) string {
 	labels := []string{
 		"[1] Overview",
 		"[2] Backend",
-		"[3] Celery",
+		"[3] Worker",
 		"[4] Frontend",
 		"[5] Docs",
 	}

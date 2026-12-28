@@ -8,7 +8,6 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from celery.exceptions import Retry
 
 from app.db.database import SessionLocal
 from app.db.models import DbSong, KaraokeSession, LyricsOption, SessionPlaybackState
@@ -18,6 +17,7 @@ from app.jobs.lrc_offset_tasks import (
     check_lyrics_shift,
     check_song_lyrics_shift,
 )
+from app.jobs.task_queue import Retry
 from app.services.file_service import FileService
 from app.services.lrc_offset_layer import lrc_md5
 from app.services.lyrics_offset import SweepInterrupted
@@ -230,7 +230,7 @@ def test_lyrics_picked_while_the_shift_is_aligned_win(song, fetch_song):
 def test_the_task_comes_back_later(raised, countdown):
     with (
         patch("app.jobs.lrc_offset_tasks.check_lyrics_shift", side_effect=raised),
-        patch.object(check_song_lyrics_shift, "retry", return_value=Retry()) as retry,
+        patch.object(check_song_lyrics_shift, "retry", side_effect=Retry()) as retry,
         pytest.raises(Retry),
     ):
         check_song_lyrics_shift(SONG_ID)
@@ -241,8 +241,8 @@ def test_the_task_comes_back_later(raised, countdown):
 def test_the_check_against_the_singing_comes_after(song, shift_check_queue):
     with patch("app.jobs.lrc_offset_tasks._song_is_on_stage", return_value=True):
         with pytest.raises(Retry):
-            check_song_lyrics_shift.apply(args=[SONG_ID], throw=True)
+            check_song_lyrics_shift(SONG_ID)
     shift_check_queue.heard_check.assert_not_called()
 
-    check_song_lyrics_shift.apply(args=[SONG_ID], throw=True)
+    check_song_lyrics_shift(SONG_ID)
     shift_check_queue.heard_check.assert_called_once_with(SONG_ID)

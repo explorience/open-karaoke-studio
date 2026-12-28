@@ -27,7 +27,7 @@ class BaseConfig:
     # always keep INFO. Unset: INFO in development, WARNING in production.
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "").strip().upper() or None
 
-    # Where app.log, celery.log and lyrics_timing.jsonl are written. The tests
+    # Where app.log, worker.log and lyrics_timing.jsonl are written. The tests
     # point it at a temporary folder so their output stays out of the real logs.
     LOG_DIR = Path(os.environ.get("LOG_DIR", str(BASE_DIR / "backend" / "logs")))
 
@@ -68,11 +68,6 @@ class BaseConfig:
     BRAVE_SEARCH_API_KEY = os.environ.get("BRAVE_SEARCH_API_KEY", "")
 
     ALLOWED_EXTENSIONS = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
-
-    # Celery Configuration
-    CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/0")
-    # Same Redis as the broker; CI overrides it with an in-memory backend
-    CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
 
     @property
     def CORS_ORIGINS(self) -> list[str]:

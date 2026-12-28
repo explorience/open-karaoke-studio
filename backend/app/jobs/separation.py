@@ -1,10 +1,9 @@
-"""Audio separation helpers shared by Celery tasks."""
+"""Audio separation helpers shared by the job tasks."""
 
+import logging
 import threading
 from pathlib import Path
 from typing import Callable, Optional
-
-from celery.utils.log import get_task_logger
 
 from app.services.gpu_idle_cleanup import begin_gpu_activity, end_gpu_activity
 from app.services.separation_engines import (
@@ -17,7 +16,7 @@ from app.services.separation_engines import (
     separate_with_three_track_mel1143,
 )
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 def select_and_run_separation_engine(

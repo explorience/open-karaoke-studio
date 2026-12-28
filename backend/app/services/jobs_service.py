@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app.db.models import Job, JobStatus
-from app.jobs.celery_app import celery
+from app.jobs.task_queue import task_queue
 from app.repositories import JobRepository
 
 from .interfaces.jobs_service import JobsServiceInterface
@@ -83,23 +83,14 @@ class JobsService(JobsServiceInterface):
         if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]:
             return False
 
-        # Revoke the Celery task if it has a task_id
+        # A waiting task comes off the queue; a running one has its process
+        # killed within a second or so, and is settled again then, since its
+        # last progress save can land on top of this one.
         if job.task_id:
-            try:
-                celery.control.revoke(job.task_id, terminate=True, signal="SIGTERM")
-                logger.info("Revoked Celery task %s for job %s", job.task_id, job_id)
-            except Exception as e:
-                logger.warning(
-                    "Failed to revoke Celery task %s: %s", job.task_id, e, exc_info=True
-                )
+            task_queue.cancel(job.task_id, running=True)
 
-        # Update job status
-        job.status = JobStatus.CANCELLED
-        job.completed_at = datetime.now(timezone.utc)
-        job.error = "Cancelled by user"
-        self.job_repository.update(job)
-
-        return True
+        logger.info("Cancelling job %s (task %s)", job_id, job.task_id)
+        return self.job_repository.cancel(job_id)
 
     def delete_job(self, job_id: str) -> bool:
         """

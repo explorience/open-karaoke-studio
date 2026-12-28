@@ -2,7 +2,7 @@
 Batch jobs: the library-wide maintenance jobs the admin jobs page runs.
 
 Each job says what it covers (which rows it works on, and which of those still
-need it) and which Celery task runs it. The coverage filters here are the same
+need it) and which task runs it. The coverage filters here are the same
 ones the tasks select with, so "Run on 12 missing" queues exactly those 12.
 """
 
@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class BatchJob:
     kind: str
-    # Celery task name; the task takes (mode=..., run_id=...).
+    # Task name; the task takes (mode=..., run_id=...).
     task_name: str
     modes: tuple[str, ...]
     # Every row the job covers, and the ones that still need it.
@@ -48,7 +48,7 @@ class BatchJob:
     # Whether a run can pause between songs. False for a job that does its
     # work in one go, with nothing to stop between.
     pausable: bool = True
-    # Celery task that does the job for one song, taking the song id. A job
+    # The task that does the job for one song, taking the song id. A job
     # with one also runs for a song in `missing` when it's queued to sing
     # (app.jobs.song_updates).
     song_task: Optional[str] = None

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Development script using tmux - starts frontend, backend API, and Celery worker
+# Development script using tmux - starts frontend, backend API, and worker
 # Each service runs in its own tmux pane for better control and debugging
 #
 # Usage:
@@ -52,11 +52,11 @@ echo "📡 Starting backend API in pane 0..."
 tmux send-keys -t $SESSION_NAME:services.0 "cd backend" C-m
 tmux send-keys -t $SESSION_NAME:services.0 "./run_api.sh" C-m
 
-# Split horizontally to create second pane for Celery worker
-echo "⚙️  Adding Celery worker in pane 1..."
+# Split horizontally to create second pane for the worker
+echo "⚙️  Adding worker in pane 1..."
 tmux split-window -h -t $SESSION_NAME:services -c "$(pwd)/backend"
 tmux send-keys -t $SESSION_NAME:services.1 "sleep 1" C-m # Wait for backend to start
-tmux send-keys -t $SESSION_NAME:services.1 "./run_celery.sh" C-m
+tmux send-keys -t $SESSION_NAME:services.1 "./run_worker.sh" C-m
 
 # Split the right pane vertically to create third pane for frontend
 echo "🌐 Adding frontend in pane 2..."
@@ -75,7 +75,7 @@ fi
 # Adjust pane sizes for better visibility
 # Make the backend pane (left) take up 50% of width
 tmux resize-pane -t $SESSION_NAME:services.0 -x 50%
-# Make the celery and frontend panes split the right side equally
+# Make the worker and frontend panes split the right side equally
 tmux resize-pane -t $SESSION_NAME:services.1 -y 50%
 
 # Create a status window for info
@@ -121,7 +121,7 @@ tmux send-keys -t $SESSION_NAME:status "echo '                    Ctrl+B + ] (pa
 tmux send-keys -t $SESSION_NAME:status "echo ''" C-m
 tmux send-keys -t $SESSION_NAME:status "echo '📱 Pane Layout (Window 0 - services):'" C-m
 tmux send-keys -t $SESSION_NAME:status "echo '   ┌─────────────┬─────────────┐'" C-m
-tmux send-keys -t $SESSION_NAME:status "echo '   │             │   Celery    │'" C-m
+tmux send-keys -t $SESSION_NAME:status "echo '   │             │   Worker    │'" C-m
 tmux send-keys -t $SESSION_NAME:status "echo '   │   Backend   │   Worker    │'" C-m
 tmux send-keys -t $SESSION_NAME:status "echo '   │     API     ├─────────────┤'" C-m
 

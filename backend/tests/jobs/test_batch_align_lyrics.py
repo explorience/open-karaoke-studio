@@ -63,7 +63,7 @@ def test_each_selected_song_is_queued_as_its_own_alignment_job(add_song, db):
     with _run_with(
         vocals={"a", "b", "c"}, dispatched={"a": True, "b": True}
     ) as mock_enqueue:
-        result = batch_align_lyrics.run(mode="repair")
+        result = batch_align_lyrics(mode="repair")
 
     assert [call.args[0].id for call in mock_enqueue.call_args_list] == ["a", "b"]
     assert all(
@@ -89,7 +89,7 @@ def test_a_song_already_aligning_is_not_queued_twice(add_song):
     _add(add_song, "a", "Bohemian Rhapsody", 1, synced_lyrics="[00:01.00]Is this")
 
     with _run_with(vocals={"a"}, dispatched={"a": False}):
-        result = batch_align_lyrics.run(mode="repair")
+        result = batch_align_lyrics(mode="repair")
 
     assert result["queued"] == 0
     assert result["alreadyRunning"] == 1
@@ -105,7 +105,7 @@ def test_retime_keeps_each_songs_lyrics_and_skips_songs_without_any(add_song):
     with _run_with(
         vocals={"a", "b", "c"}, dispatched={"a": True, "b": True}
     ) as mock_enqueue:
-        result = batch_align_lyrics.run(mode="retime")
+        result = batch_align_lyrics(mode="retime")
 
     assert [call.args[0].id for call in mock_enqueue.call_args_list] == ["a", "b"]
     assert all(
@@ -139,7 +139,7 @@ def test_retime_old_takes_only_songs_on_older_timing(add_song, db):
         vocals={"old", "current", "rejected", "failed", "no-lyrics"},
         dispatched={"old": True},
     ) as mock_enqueue:
-        result = batch_align_lyrics.run(mode="retime_old")
+        result = batch_align_lyrics(mode="retime_old")
 
     assert [call.args[0].id for call in mock_enqueue.call_args_list] == ["old"]
     assert mock_enqueue.call_args.kwargs == {
@@ -177,7 +177,7 @@ def test_the_run_stays_open_until_the_songs_it_queued_have_aligned(add_song, db)
     with _run_with(
         vocals={"a", "b", "c"}, dispatched={"a": True, "b": True, "c": False}
     ):
-        batch_align_lyrics.run(mode="retime", run_id=run_id)
+        batch_align_lyrics(mode="retime", run_id=run_id)
     # What enqueue_song_alignment would have written.
     db.add_all([_job("a", JobStatus.PENDING), _job("b", JobStatus.PROCESSING)])
     db.commit()
@@ -200,7 +200,7 @@ def test_a_run_that_queued_nothing_finishes_at_once(add_song):
         run_id = BatchRunRepository(session).create("lyrics_alignment", "retime").id
 
     with _run_with(vocals={"a"}, dispatched={"a": False}):
-        batch_align_lyrics.run(mode="retime", run_id=run_id)
+        batch_align_lyrics(mode="retime", run_id=run_id)
 
     assert _refreshed_run(run_id)[0] == "done"
 
@@ -215,7 +215,7 @@ def test_stopping_takes_waiting_alignments_off_the_queue(db):
     )
     db.commit()
 
-    with patch("app.jobs.lyrics_dispatch.celery.control.revoke") as revoke:
+    with patch("app.jobs.lyrics_dispatch.task_queue.cancel") as revoke:
         stopped = cancel_queued_alignments(
             ["lyrics-align:a", "lyrics-align:b", "lyrics-align:c"]
         )
@@ -250,13 +250,13 @@ def test_pause_pressed_while_queuing_takes_the_songs_back_off(add_song, db):
 
     with (
         _run_with(vocals={"a", "b"}, dispatched={}) as mock_enqueue,
-        patch("app.jobs.lyrics_dispatch.celery") as celery,
+        patch("app.jobs.lyrics_dispatch.task_queue") as queue,
     ):
         mock_enqueue.side_effect = enqueue
-        batch_align_lyrics.run(mode="retime", run_id=run_id)
+        batch_align_lyrics(mode="retime", run_id=run_id)
 
-    celery.control.revoke.assert_called_once_with(["task-a", "task-b"])
-    celery.send_task.assert_called_once_with(
+    queue.cancel.assert_called_once_with(["task-a", "task-b"])
+    queue.send_task.assert_called_once_with(
         "release_gpu_memory", kwargs={"reason": f"batch run {run_id} paused"}
     )
     db.expire_all()

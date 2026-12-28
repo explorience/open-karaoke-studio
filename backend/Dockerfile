@@ -1,5 +1,5 @@
 # Backend Dockerfile for Open Karaoke Studio
-# Supports FastAPI Backend and Celery Worker
+# Supports FastAPI Backend and background worker
 
 FROM python:3.13-slim
 
@@ -42,7 +42,7 @@ COPY . .
 ENV PYTHONPATH=/app/backend
 
 # Environment variables for PyTorch/CUDA compatibility
-# (not max_split_size_mb: it makes PyTorch 2.8 segfault, see run_celery.sh)
+# (not max_split_size_mb: it makes PyTorch 2.8 segfault, see run_worker.sh)
 ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 ENV OMP_NUM_THREADS=1
 

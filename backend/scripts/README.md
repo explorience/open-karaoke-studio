@@ -1,7 +1,7 @@
 # Backend scripts
 
 Library maintenance lives in the admin UI (Songs → Admin: Library Audit, Duplicates,
-Data Quality, AcoustID, Lyrics Alignment) and runs as Celery batch tasks. Add new
+Data Quality, AcoustID, Lyrics Alignment) and runs as batch tasks on the worker. Add new
 maintenance jobs there, not here.
 
 What's left in this folder:

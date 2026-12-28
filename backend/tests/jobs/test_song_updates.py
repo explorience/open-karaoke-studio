@@ -5,10 +5,12 @@ from unittest.mock import call, patch
 
 import pytest
 
+from app.db.models import QueuedTask
 from app.jobs.lyrics_tasks import _save_word_timing_version
 from app.jobs.metadata_tasks import update_song_step
 from app.jobs.song_steps import send_song_step
 from app.jobs.song_updates import update_queued_song
+from app.jobs.task_queue import task_queue
 from app.services import processing_versions as versions
 
 SONG_ID = "song-1"
@@ -128,7 +130,7 @@ class TestUpdateQueuedSong:
 
     def test_never_raises(self, mocks, add_song, db):
         _add_up_to_date(add_song, db, loudness_version=None)
-        mocks.send.side_effect = ConnectionError("redis is down")
+        mocks.send.side_effect = ConnectionError("the database is down")
 
         assert update_queued_song(SONG_ID) == []
 
@@ -136,12 +138,8 @@ class TestUpdateQueuedSong:
 class TestUpdateSongStep:
     @pytest.fixture
     def step(self):
-        with (
-            patch("app.jobs.metadata_tasks.detect_and_store_loudness") as step,
-            patch("app.jobs.song_steps._redis") as redis,
-        ):
+        with patch("app.jobs.metadata_tasks.detect_and_store_loudness") as step:
             step.return_value = "ok"
-            step.redis = redis
             yield step
 
     def test_a_forced_step_runs_even_when_the_song_is_up_to_date(self, add_song, step):
@@ -150,15 +148,6 @@ class TestUpdateSongStep:
         update_song_step("loudness", SONG_ID, force=True)
 
         step.assert_called_once_with(SONG_ID)
-
-    def test_the_in_flight_mark_is_cleared_when_it_finishes(self, add_song, step):
-        add_song(SONG_ID, loudness_version=versions.LOUDNESS_VERSION)
-
-        update_song_step("loudness", SONG_ID)
-
-        step.redis.return_value.delete.assert_called_once_with(
-            f"song-step:loudness:{SONG_ID}"
-        )
 
     def test_runs_the_step_for_a_song_that_needs_it(self, add_song, step):
         add_song(SONG_ID)
@@ -184,44 +173,45 @@ class TestUpdateSongStep:
 
 
 class TestSendSongStep:
-    @pytest.fixture
-    def redis(self):
-        with patch("app.jobs.song_steps._redis") as redis:
-            yield redis.return_value
+    @staticmethod
+    def _sent(db):
+        return [
+            (task.name, task.args, task.kwargs)
+            for task in db.query(QueuedTask).order_by(QueuedTask.created_at)
+        ]
 
-    @pytest.fixture
-    def send_task(self):
-        with patch("app.jobs.song_steps.celery") as celery:
-            yield celery.send_task
+    def test_sends_a_step_nothing_has_queued(self, db):
+        assert send_song_step("loudness", SONG_ID) is True
 
-    def test_sends_a_step_nothing_has_queued(self, redis, send_task):
-        redis.set.return_value = True
+        assert self._sent(db) == [
+            ("update_song_step", ["loudness", SONG_ID], {"force": False})
+        ]
+
+    def test_a_step_already_on_its_way_isnt_sent_again(self, db):
+        send_song_step("loudness", SONG_ID)
+        assert send_song_step("loudness", SONG_ID) is False
+
+        task_queue.claim(("enrichment",))  # Running now.
+        assert send_song_step("loudness", SONG_ID) is False
+        assert len(self._sent(db)) == 1
+
+    def test_other_steps_and_songs_dont_count(self):
+        send_song_step("loudness", SONG_ID)
+
+        assert send_song_step("singing_map", SONG_ID) is True
+        assert send_song_step("loudness", "song-2") is True
+
+    def test_a_finished_step_can_be_sent_again(self):
+        send_song_step("loudness", SONG_ID)
+        task_queue.finish(task_queue.claim(("enrichment",)).id)
 
         assert send_song_step("loudness", SONG_ID) is True
-        send_task.assert_called_once_with(
-            "update_song_step", args=["loudness", SONG_ID], kwargs={"force": False}
-        )
 
-    def test_a_step_already_on_its_way_isnt_sent_again(self, redis, send_task):
-        redis.set.return_value = None
+    def test_a_forced_step_is_sent_whatever_is_on_its_way(self, db):
+        send_song_step("loudness", SONG_ID)
 
-        assert send_song_step("loudness", SONG_ID) is False
-        send_task.assert_not_called()
-
-    def test_a_forced_step_is_sent_whatever_is_on_its_way(self, redis, send_task):
         assert send_song_step("loudness", SONG_ID, force=True) is True
-        send_task.assert_called_once_with(
-            "update_song_step", args=["loudness", SONG_ID], kwargs={"force": True}
-        )
-
-    def test_a_step_that_cannot_be_sent_is_not_left_marked(self, redis, send_task):
-        redis.set.return_value = True
-        send_task.side_effect = ConnectionError("redis is down")
-
-        with pytest.raises(ConnectionError):
-            send_song_step("loudness", SONG_ID)
-
-        redis.delete.assert_called_once_with(f"song-step:loudness:{SONG_ID}")
+        assert self._sent(db)[1][2] == {"force": True}
 
 
 class TestSaveWordTimingVersion:

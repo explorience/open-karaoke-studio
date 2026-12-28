@@ -4,7 +4,7 @@ Add a list of songs from a CSV to the library, through the running API.
 
 Each row is searched on YouTube Music and the first result that is the same
 song by the same artist is added, exactly as the add-song screen does it: the
-song is created and its download + processing job is queued on Celery. Songs
+song is created and its download + processing job is queued. Songs
 already in the library are skipped; a song whose only copy failed is restarted.
 
 A result counts as the song when:

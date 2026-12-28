@@ -22,7 +22,7 @@ flowchart TB
         MB["/api/musicbrainz/search"]
     end
 
-    subgraph Worker["Celery 'enrichment' queue"]
+    subgraph Worker["Worker: 'enrichment' queue"]
         Art["fetch_song_artwork"]
         FP["fingerprint_single_song"]
         Credits["enrich_song_artist_credits"]

@@ -1,4 +1,4 @@
-"""Where log lines end up: API vs Celery worker, and what get_db reports."""
+"""Where log lines end up: API vs worker, and what get_db reports."""
 
 import logging
 import logging.config
@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from app.api.dependencies import get_db
 from app.config import get_config
-from app.config.logging import LoggingConfig, send_worker_logs_to_celery_file
+from app.config.logging import LoggingConfig, send_worker_logs_to_worker_file
 
 
 def _handler_names(logger_name: str) -> set[str]:
@@ -52,24 +52,24 @@ def test_httpx_request_lines_are_left_out(fresh_logging):
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
 
 
-def test_a_worker_writes_app_logs_to_celery_log(fresh_logging):
-    send_worker_logs_to_celery_file()
+def test_a_worker_writes_app_logs_to_worker_log(fresh_logging):
+    send_worker_logs_to_worker_file()
 
     for name in ("", "app"):
         handlers = _handler_names(name)
-        assert "file_celery" in handlers
+        assert "file_worker" in handlers
         assert "file_info" not in handlers
 
     logging.getLogger("app.services.example").info("separating song s1")
     for handler in logging.getLogger("app").handlers:
         handler.flush()
-    assert "separating song s1" in (fresh_logging / "celery.log").read_text()
+    assert "separating song s1" in (fresh_logging / "worker.log").read_text()
     app_log = fresh_logging / "app.log"
     assert not app_log.exists() or "separating song s1" not in app_log.read_text()
 
 
 def test_the_lyrics_timing_file_keeps_its_own_route_in_a_worker(fresh_logging):
-    send_worker_logs_to_celery_file()
+    send_worker_logs_to_worker_file()
 
     assert _handler_names("app.services.lyrics_timing") == {"file_lyrics_timing"}
 

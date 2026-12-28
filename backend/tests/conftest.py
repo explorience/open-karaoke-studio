@@ -36,9 +36,9 @@ atexit.register(_remove_test_database)
 _TEST_LIBRARY_DIR = tempfile.mkdtemp(prefix="okstudio-tests-library-")
 os.environ["LIBRARY_DIR"] = _TEST_LIBRARY_DIR
 
-# And the log files: app/main.py and celery_app.py configure logging at import
+# And the log files: app/main.py configures logging at import
 # time, and without this every run adds the tests' deliberate failures (and
-# every TestClient request) to the real app.log and celery.log.
+# every TestClient request) to the real app.log.
 _TEST_LOG_DIR = tempfile.mkdtemp(prefix="okstudio-tests-logs-")
 os.environ["LOG_DIR"] = _TEST_LOG_DIR
 
@@ -84,27 +84,6 @@ def _clean_global_db():
     close_all_sessions()
     with _global_engine.begin() as conn:
         conn.exec_driver_sql(_EMPTY_ALL_TABLES)
-
-
-@pytest.fixture(autouse=True)
-def _no_real_celery():
-    """Keep every test off the real job queue.
-
-    The dev workers listen on the broker the tests are configured with, so a
-    task a test forgot to mock would run there, against the dev database.
-    Tests that care what was sent patch these themselves, on top of this.
-    """
-    from unittest.mock import MagicMock, patch
-
-    from app.jobs.celery_app import celery
-
-    with (
-        patch.object(celery, "send_task", MagicMock(name="send_task")),
-        patch.object(celery.control, "revoke", MagicMock(name="revoke")),
-        # The same broker holds the keys that mark a song step as in flight.
-        patch("app.jobs.song_steps._redis", MagicMock(name="redis")),
-    ):
-        yield
 
 
 def pytest_sessionfinish(session, exitstatus):

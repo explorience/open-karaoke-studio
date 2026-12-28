@@ -22,7 +22,7 @@ In no particular order.
   numpad mapping, which it turns into a one-table change. *(Plan: stage keyboard layer)*
 - **Finish the guided demo.** The tour is built (see Done). Run it end to end in a browser,
   record the demo for **Watch the demo**, and publish the docs site so `VITE_DOCS_URL` can point
-  the tour's links at it. On prod: the `jobs.step` migration, a Celery restart, and drop
+  the tour's links at it. On prod: the `jobs.step` migration, a worker restart, and drop
   `DEMO_LOGIN_*`. *(Plan: guided demo)*
 - **Rotation strip on the handoff screen.** "On deck" and the rotation line below it now
   list the same names in the same order. Replace both with one strip: each person's next
@@ -39,12 +39,12 @@ In no particular order.
 - **Render Mermaid in the docs site.** The docs-mapping plan assumes it, but VitePress needs
   `vitepress-plugin-mermaid` for that and it isn't installed. Until then the ingestion doc's
   diagrams show as raw code blocks.
-- **Roll out artist credits on prod.** Built (see Done). Apply the migration, restart Celery,
+- **Roll out artist credits on prod.** Built (see Done). Apply the migration, restart the worker,
   then Background jobs → Artist credits → Preview and read the report. Take a `pg_dump`, then
   Apply. The dev preview renamed some artists to MusicBrainz's current spelling ("Miley Cyrus"
   → "MILEY", "Fun." → "Fun"); decide whether to keep that rule before applying.
   *(Plan: artist credits)*
-- **Run the new album cover lookup.** Restart Celery, run "Album covers" in all mode on dev,
+- **Run the new album cover lookup.** Restart the worker, run "Album covers" in all mode on dev,
   check the numbers, then prod after deploy. *(Plan: album and cover sources)*
 - **Singer history.** Regulars want to see what they've sung so they remember what to sing
   next. Every performance is already logged by name; add a per-singer view on the phone,
@@ -97,7 +97,7 @@ Shipped on `develop`. Some still need a check on the TV, noted below.
 | Lyrics reports: "Wrong words" / "Out of sync" from the Lyrics card, an admin tab, and "Report was wrong" | `e3ed399d1`, `d1acd1dfe` (2026-10-06) | Check on the phone and TV |
 | Admin dashboard: full-width with a sidebar, one Background jobs page with progress and worker status, one list-and-song layout for review lists, a failed songs list, an overview | `eff9bd53c`, `ddc5a94d5`, `be0790e9a`, `8ebe721b7` (2026-10-09) | — (deployed 2026-10-09) |
 | Album cover backfill: "Album covers" is now a job on the Background jobs page | `eff9bd53c` (2026-10-09) | — (run on prod 2026-10-09) |
-| Worker status in admin: the overview and Background jobs page show which Celery queues have a worker | `eff9bd53c`, `8ebe721b7` (2026-10-09) | — |
+| Worker status in admin: the overview and Background jobs page show which queues have a worker | `eff9bd53c`, `8ebe721b7` (2026-10-09) | — |
 | AcoustID suggests names instead of renaming songs; hand-set names are confirmed and left alone | `fc96274cf` (2026-10-09) | — (deployed 2026-10-09) |
 | Lyrics `line_index` backfill confirmed on prod | Applied 2026-09-30 | — |
 | Job tracker: a `step` on every job, an owner tag in place of the join code on `/ws/jobs`, the processing list with **Sing this** beside the wheel, inline progress on add-song results | `8114d6a91`..`04adfd06f` (2026-10-25) | Check the list's size and place on the TV |
@@ -114,8 +114,8 @@ Shipped on `develop`. Some still need a check on the TV, noted below.
 | Theme switching from Settings, then text tiers, surface steps and decoration colors that every theme fills in | `d713e1592`, `4f33d4845`, `db6722ba2`, `dd83bbe85`, `82310e4b5` | — |
 | Three-track engine ~3x faster with the same sound (58 → 20 s a song on the 3080 Ti) | `da371a7f2` (2026-10-10) | — |
 | Backend tests: one folder for endpoint tests, job tests on real rows, coverage back over the gate | `08476ea1e`..`3ddcfde85` | — |
-| Queueing a song brings it up to date: a version per processing step, and a queued song runs the steps it's behind on | `24e4bdf41`, `174657fbd` (2026-11-11, 2026-11-18) | Prod: the migration and a Celery restart. Then queue a real song and watch its steps run once |
-| **Fix this line** on the stage: a host fixes one line's words while the song plays; the line is re-aligned alone and no job overwrites it | `452d7668f` (2026-11-18) | Try it on the TV with the mic-stand mouse. Prod: the migration, a rebuild and a Celery restart |
+| Queueing a song brings it up to date: a version per processing step, and a queued song runs the steps it's behind on | `24e4bdf41`, `174657fbd` (2026-11-11, 2026-11-18) | Prod: the migration and a worker restart. Then queue a real song and watch its steps run once |
+| **Fix this line** on the stage: a host fixes one line's words while the song plays; the line is re-aligned alone and no job overwrites it | `452d7668f` (2026-11-18) | Try it on the TV with the mic-stand mouse. Prod: the migration, a rebuild and a worker restart |
 | Retro and vintage themes: today's look became vintage, a new near-black retro, cyberpunk the default | `414866811`, `965b26848` (2026-11-09, 2026-11-18) | Walk the stage and wheel at 960×540 on the TV, the player, performance controls, admin, and pages with real library data |
 | Cyberpunk and Catppuccin Mocha themes, pickable in Settings | `58b820192`, `492b6da6a` (2026-10-10) | Walk Catppuccin's pages in a browser; tune cyberpunk on real screens and the TV |
 | Nothing blocks the event loop: login checks, queue, session, song and artist routes are plain `def`; the session socket's database work runs in threads; one queue payload for REST and the WebSocket, and a failed build no longer blanks every screen; a test fails on an async route that takes the database. Covers, thumbnails and stems close their database session before the file goes out: 150 covers at once took 32 s with 500s, now under 1 s | `1eee31106`, `24738477a`, `48aef7269`, `20b5523d6`, `7ac184453`, and the commit adding this row (2026-12-03) | Deploy. On dev: a stage and two phones adding, skipping and reordering, and play, pause and seek on the stage |

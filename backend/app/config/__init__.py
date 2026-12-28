@@ -5,6 +5,14 @@ This module provides environment-based configuration loading.
 """
 
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Before the config classes: they read the environment as they're defined.
+# Here, so the API, the worker, Alembic and the scripts all get it. Variables
+# already set win.
+load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
 from .development import DevelopmentConfig
 from .production import ProductionConfig

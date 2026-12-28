@@ -4,11 +4,10 @@ from typing import get_args
 
 import pytest
 from fastapi.responses import Response
-from fastapi.routing import APIRoute
 from pydantic import ValidationError
 from scripts.export_api_schema import SCHEMA_FILE, render_schema
+from tests.routes import api_routes
 
-from app.main import app
 from app.schemas.admin import JobKind
 from app.schemas.lyrics import WordAlignment
 from app.schemas.song import SongSummary
@@ -19,11 +18,7 @@ from app.schemas.ws import (
 )
 from app.services.batch_jobs import JOBS
 
-API_ROUTES = [
-    route
-    for route in app.routes
-    if isinstance(route, APIRoute) and route.path.startswith("/api/")
-]
+API_ROUTES = [route for route in api_routes() if route.path.startswith("/api/")]
 
 
 def test_the_exported_schema_is_up_to_date():

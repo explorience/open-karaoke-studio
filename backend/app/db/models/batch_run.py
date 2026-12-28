@@ -41,7 +41,9 @@ class BatchRun(Base):
     # "queued" | "running" | "interrupted" | "pausing" | "paused" | "done" |
     # "failed" | "cancelled"
     status = Column(String, nullable=False, default="queued", index=True)
-    celery_task_id = Column(String, nullable=True)
+    # The task working the run. The column keeps its old name so an older version
+    # of the app still starts on this schema after a rollback.
+    task_id = Column("celery_task_id", String, nullable=True)
 
     # Songs (or artists) the run picked up. None until the task has looked.
     total = Column(Integer, nullable=True)

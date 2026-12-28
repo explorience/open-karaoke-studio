@@ -8,8 +8,9 @@ from unittest.mock import Mock, patch
 import pytest
 from tests.factories import artist_credits_report
 
-from app.db.models import BatchRun, DbAlbum, DbArtist, DbSong, DbSongArtist
+from app.db.models import BatchRun, DbAlbum, DbArtist, DbSong, DbSongArtist, WorkerLane
 from app.jobs._batch_runs import RunTracker, tracked_run
+from app.jobs.task_queue import task_queue
 from app.repositories.batch_run_repository import (
     STALE_AFTER,
     BatchRunRepository,
@@ -23,15 +24,15 @@ NO_ALIGNMENT = ([], 0)
 
 
 @pytest.fixture
-def mock_celery():
+def mock_queue():
     # A run's task is queued by queue_run_task, under an id made up first.
     task_ids = (f"task-{n}" for n in itertools.count(1))
     with (
-        patch("app.api.admin.celery") as celery,
-        patch("app.jobs.celery_app.celery.send_task", celery.send_task),
-        patch("app.jobs._batch_runs.uuid", side_effect=lambda: next(task_ids)),
+        patch("app.api.admin.task_queue") as queue,
+        patch("app.jobs.task_queue.task_queue.send_task", queue.send_task),
+        patch("app.jobs._batch_runs.new_task_id", side_effect=lambda: next(task_ids)),
     ):
-        yield celery
+        yield queue
 
 
 @pytest.fixture(autouse=True)
@@ -270,37 +271,37 @@ class TestListJobs:
 
 
 class TestRunJob:
-    def test_creates_a_queued_run_and_sends_its_task(self, client, db, mock_celery):
+    def test_creates_a_queued_run_and_sends_its_task(self, client, db, mock_queue):
         resp = client.post("/api/admin/jobs/loudness/run?mode=all")
 
         assert resp.status_code == 202
         run = resp.json()["run"]
         assert run["status"] == "queued"
         assert run["mode"] == "all"
-        mock_celery.send_task.assert_called_once_with(
+        mock_queue.send_task.assert_called_once_with(
             "batch_backfill_loudness",
             kwargs={"mode": "all", "run_id": run["id"]},
             task_id="task-1",
         )
-        assert db.get(BatchRun, run["id"]).celery_task_id == "task-1"
+        assert db.get(BatchRun, run["id"]).task_id == "task-1"
 
-    def test_one_run_per_job_at_a_time(self, client, mock_celery):
+    def test_one_run_per_job_at_a_time(self, client, mock_queue):
         client.post("/api/admin/jobs/loudness/run")
 
         resp = client.post("/api/admin/jobs/loudness/run")
 
         assert resp.status_code == 409
-        assert mock_celery.send_task.call_count == 1
+        assert mock_queue.send_task.call_count == 1
 
-    def test_other_jobs_can_run_alongside(self, client, mock_celery):
+    def test_other_jobs_can_run_alongside(self, client, mock_queue):
         client.post("/api/admin/jobs/loudness/run")
 
         assert client.post("/api/admin/jobs/duration/run").status_code == 202
 
-    def test_unknown_job(self, client, mock_celery):
+    def test_unknown_job(self, client, mock_queue):
         assert client.post("/api/admin/jobs/nope/run").status_code == 404
 
-    def test_mode_the_job_does_not_have(self, client, mock_celery):
+    def test_mode_the_job_does_not_have(self, client, mock_queue):
         assert (
             client.post("/api/admin/jobs/artist_images/run?mode=all").status_code == 400
         )
@@ -315,8 +316,8 @@ class TestRunJob:
             == 202
         )
 
-    def test_a_broker_failure_fails_the_run(self, client, db, mock_celery):
-        mock_celery.send_task.side_effect = ConnectionError("redis down")
+    def test_a_queue_failure_fails_the_run(self, client, db, mock_queue):
+        mock_queue.send_task.side_effect = ConnectionError("database down")
 
         resp = client.post("/api/admin/jobs/loudness/run")
 
@@ -325,18 +326,18 @@ class TestRunJob:
 
 
 class TestCancelRun:
-    def test_cancels_and_revokes(self, client, mock_celery):
+    def test_cancels_and_revokes(self, client, mock_queue):
         run_id = client.post("/api/admin/jobs/loudness/run").json()["run"]["id"]
 
         resp = client.post(f"/api/admin/jobs/runs/{run_id}/cancel")
 
         assert resp.status_code == 200
         assert resp.json()["run"]["status"] == "cancelled"
-        mock_celery.control.revoke.assert_called_once_with("task-1")
+        mock_queue.cancel.assert_called_once_with("task-1")
         # Cancelled frees the job for another run.
         assert client.post("/api/admin/jobs/loudness/run").status_code == 202
 
-    def test_a_finished_run_cannot_be_cancelled(self, client, db, mock_celery):
+    def test_a_finished_run_cannot_be_cancelled(self, client, db, mock_queue):
         run = BatchRunRepository(db).create("loudness", "missing")
         BatchRunRepository(db).finish(run.id)
 
@@ -357,37 +358,28 @@ class TestRecentRuns:
 
 class TestWorkers:
     def test_reports_queues_nobody_serves(self, client):
-        with patch("app.api.admin.celery") as celery:
-            celery.control.inspect.return_value.active_queues.return_value = {
-                "audio@box": [{"name": "audio"}],
-                "enrichment@box": [{"name": "enrichment"}],
-            }
-            body = client.get("/api/admin/workers").json()
+        task_queue.report_lanes(["audio", "enrichment"])
 
-        assert body["brokerReachable"] is True
-        assert body["workers"] == ["audio@box", "enrichment@box"]
+        body = client.get("/api/admin/workers").json()
+
+        assert body["workers"] == ["audio", "enrichment"]
         assert body["queues"] == [
-            {"queue": "audio", "workers": ["audio@box"]},
-            {"queue": "audio_backfill", "workers": []},
-            {"queue": "enrichment", "workers": ["enrichment@box"]},
+            {"queue": "audio", "workers": ["audio"]},
+            {"queue": "audio_backfill", "workers": ["audio"]},
             {"queue": "lyrics", "workers": []},
             {"queue": "lyrics_backfill", "workers": []},
+            {"queue": "enrichment", "workers": ["enrichment"]},
         ]
 
-    def test_no_workers_answering(self, client):
-        with patch("app.api.admin.celery") as celery:
-            celery.control.inspect.return_value.active_queues.return_value = None
-            body = client.get("/api/admin/workers").json()
+    def test_a_lane_not_seen_lately_is_down(self, client, db):
+        task_queue.report_lanes(["audio"])
+        db.query(WorkerLane).update({"seen_at": utc_now() - timedelta(minutes=1)})
+        db.commit()
+
+        body = client.get("/api/admin/workers").json()
 
         assert body["workers"] == []
         assert all(queue["workers"] == [] for queue in body["queues"])
-
-    def test_broker_unreachable(self, client):
-        with patch("app.api.admin.celery") as celery:
-            celery.control.inspect.side_effect = ConnectionError("redis down")
-            body = client.get("/api/admin/workers").json()
-
-        assert body["brokerReachable"] is False
 
 
 class TestRunTracker:
@@ -489,61 +481,61 @@ class TestPauseRun:
         repo = BatchRunRepository(db)
         run = repo.create("loudness", "missing")
         run.status = status
-        run.celery_task_id = "task-0"
+        run.task_id = "task-0"
         for name, value in fields.items():
             setattr(run, name, value)
         db.commit()
         return run.id
 
-    def test_a_running_run_pauses_after_its_song(self, client, db, mock_celery):
+    def test_a_running_run_pauses_after_its_song(self, client, db, mock_queue):
         run_id = self._run(db, "running")
 
         resp = client.post(f"/api/admin/jobs/runs/{run_id}/pause")
 
         assert resp.status_code == 200
         assert resp.json()["run"]["status"] == "pausing"
-        mock_celery.control.revoke.assert_not_called()
+        mock_queue.cancel.assert_not_called()
 
     def test_a_queued_run_pauses_now_and_its_task_is_dropped(
-        self, client, db, mock_celery
+        self, client, db, mock_queue
     ):
         run_id = self._run(db, "queued")
 
         resp = client.post(f"/api/admin/jobs/runs/{run_id}/pause")
 
         assert resp.json()["run"]["status"] == "paused"
-        mock_celery.control.revoke.assert_called_once_with("task-0")
+        mock_queue.cancel.assert_called_once_with("task-0")
 
-    def test_resume_queues_the_task_again(self, client, db, mock_celery):
+    def test_resume_queues_the_task_again(self, client, db, mock_queue):
         run_id = self._run(db, "paused")
 
         resp = client.post(f"/api/admin/jobs/runs/{run_id}/resume")
 
         assert resp.status_code == 200
         assert resp.json()["run"]["status"] == "queued"
-        mock_celery.send_task.assert_called_once_with(
+        mock_queue.send_task.assert_called_once_with(
             "batch_backfill_loudness",
             kwargs={"mode": "missing", "run_id": run_id},
             task_id="task-1",
         )
         db.expire_all()
-        assert db.get(BatchRun, run_id).celery_task_id == "task-1"
+        assert db.get(BatchRun, run_id).task_id == "task-1"
 
-    def test_resume_while_pausing_lets_the_task_carry_on(self, client, db, mock_celery):
+    def test_resume_while_pausing_lets_the_task_carry_on(self, client, db, mock_queue):
         run_id = self._run(db, "pausing")
 
         resp = client.post(f"/api/admin/jobs/runs/{run_id}/resume")
 
         assert resp.json()["run"]["status"] == "running"
-        mock_celery.send_task.assert_not_called()
+        mock_queue.send_task.assert_not_called()
 
-    def test_a_finished_run_cannot_be_paused_or_resumed(self, client, db, mock_celery):
+    def test_a_finished_run_cannot_be_paused_or_resumed(self, client, db, mock_queue):
         run_id = self._run(db, "done")
 
         assert client.post(f"/api/admin/jobs/runs/{run_id}/pause").status_code == 409
         assert client.post(f"/api/admin/jobs/runs/{run_id}/resume").status_code == 409
 
-    def test_a_paused_run_can_be_stopped(self, client, db, mock_celery):
+    def test_a_paused_run_can_be_stopped(self, client, db, mock_queue):
         run_id = self._run(db, "paused")
 
         resp = client.post(f"/api/admin/jobs/runs/{run_id}/cancel")
@@ -564,7 +556,7 @@ class TestPauseRun:
         )
 
     def test_a_handed_off_run_takes_its_queued_songs_off_and_queues_them_on_resume(
-        self, client, db, mock_celery
+        self, client, db, mock_queue
     ):
         run_id = self._handed_off_run(db)
 
@@ -595,7 +587,7 @@ class TestPauseRun:
         }
 
     def test_a_handed_off_run_stays_paused_when_its_songs_cannot_be_queued(
-        self, client, db, mock_celery
+        self, client, db, mock_queue
     ):
         run_id = self._handed_off_run(db)
         with patch(
@@ -606,7 +598,7 @@ class TestPauseRun:
 
         with patch(
             "app.jobs.lyrics_dispatch.requeue_paused_alignments",
-            side_effect=ConnectionError("redis down"),
+            side_effect=ConnectionError("database down"),
         ):
             resp = client.post(f"/api/admin/jobs/runs/{run_id}/resume")
 
@@ -618,7 +610,7 @@ class TestPauseRun:
         assert run.report["pausedSongIds"] == ["s1", "s2"]
 
     def test_stopping_a_handed_off_run_only_takes_off_its_own_tasks(
-        self, client, db, mock_celery
+        self, client, db, mock_queue
     ):
         run_id = self._handed_off_run(db)
 
@@ -627,7 +619,7 @@ class TestPauseRun:
 
         cancel.assert_called_once_with(["j0", "j1", "j2"], ["t0", "t1", "t2"])
 
-    def test_a_job_that_runs_in_one_go_cannot_be_paused(self, client, db, mock_celery):
+    def test_a_job_that_runs_in_one_go_cannot_be_paused(self, client, db, mock_queue):
         run_id = self._run(db, "running", kind="artist_credits", mode="apply")
 
         resp = client.post(f"/api/admin/jobs/runs/{run_id}/pause")

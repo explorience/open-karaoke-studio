@@ -1,12 +1,12 @@
-"""Primary audio pipeline Celery tasks."""
+"""Primary audio pipeline tasks."""
 
+import logging
 import shutil
 import traceback
 from datetime import datetime
 from pathlib import Path
 
 import librosa
-from celery.utils.log import get_task_logger
 
 from app.db.models import JobStatus, JobStep
 from app.repositories import JobRepository
@@ -22,18 +22,25 @@ from ._shared import (
     _create_lyrics_alignment_job,
     _get_lyrics_job_id,
 )
-from .celery_app import celery
 from .exceptions import AudioProcessingError, is_transient_processing_error
 from .separation import run_separation_with_fallback
 from .song_steps import send_song_step
+from .stems import (
+    REPROCESS_DIR_NAME,
+    delete_unfinished_reprocess,
+    has_finished_stems,
+    missing_stems,
+    move_stems_into_place,
+)
+from .task_queue import new_task_id, task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 _setup_event_subscriptions()
 
 
 def _schedule_transient_retry(task, job, job_repository, exc):
-    """Park the job as pending with a reason and return the Retry to raise.
+    """Park the job as pending with a reason, and raise the Retry.
 
     The song row stays "processing" — from the outside the song is just
     taking longer, not broken.
@@ -59,7 +66,16 @@ def _schedule_transient_retry(task, job, job_repository, exc):
     job.status = JobStatus.PENDING
     job.status_message = f"{reason} — trying again in {max(1, delay // 60)} min"
     job_repository.update(job)
-    return task.retry(countdown=delay, exc=exc)
+    task.retry(countdown=delay, exc=exc)
+
+
+def _song_is_playable(song_id: str) -> bool:
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        return song is not None and has_finished_stems(song)
 
 
 def _dispatch_vocals_ready_tasks(
@@ -83,8 +99,9 @@ def _dispatch_vocals_ready_tasks(
         vocals_path=vocals_path,
         vocals_size_bytes=vocals_path.stat().st_size if vocals_path.exists() else None,
     )
-    _create_lyrics_alignment_job(song_id, title=title, artist=artist)
-    celery.send_task("align_song_lyrics", args=[song_id])
+    task_id = new_task_id()
+    _create_lyrics_alignment_job(song_id, title=title, artist=artist, task_id=task_id)
+    task_queue.send_task("align_song_lyrics", args=[song_id], task_id=task_id)
     log_lyrics_event(
         song_id, "lyrics_task_dispatched", lyrics_job_id=_get_lyrics_job_id(song_id)
     )
@@ -105,9 +122,9 @@ def _dispatch_stems_ready_tasks(song_id: str) -> None:
     )
 
 
-@celery.task(bind=True, name="process_audio_job", max_retries=3)
+@task_queue.task(bind=True, name="process_audio_job", max_retries=3)
 def process_audio_job(self, job_id, engine_type="three_track"):
-    """Celery task to process uploaded audio files."""
+    """Process uploaded audio files."""
     logger.info("Starting audio processing job for job %s", job_id)
 
     job_repository = JobRepository()
@@ -121,7 +138,7 @@ def process_audio_job(self, job_id, engine_type="three_track"):
                 self.request.retries + 1,
                 self.max_retries + 1,
             )
-            raise self.retry(countdown=2**self.request.retries)
+            self.retry(countdown=2**self.request.retries)
 
         logger.error("Job %s not found after %s attempts", job_id, self.max_retries + 1)
         return {"status": "error", "message": "Job not found after retries"}
@@ -159,17 +176,6 @@ def process_audio_job(self, job_id, engine_type="three_track"):
             job_repository.update(job)
             update_progress._last_saved_progress = progress
 
-        if hasattr(self, "update_state"):
-            self.update_state(
-                state="PROGRESS",
-                meta={
-                    "job_id": job_id,
-                    "filename": filename,
-                    "progress": progress,
-                    "status": "processing",
-                    "message": message,
-                },
-            )
         if progress % 25 == 0 or progress >= 95:
             logger.info("Job %s progress: %s%% - %s", job_id, progress, message)
 
@@ -188,7 +194,7 @@ def process_audio_job(self, job_id, engine_type="three_track"):
         # YouTube thumbnail when the song has a video_id.
         send_song_step("song_albums", song_id, force=True)
         send_song_step("fingerprint", song_id, force=True)
-        celery.send_task("prefetch_song_lyrics", args=[song_id])
+        task_queue.send_task("prefetch_song_lyrics", args=[song_id])
         logger.debug(
             "[PIPELINE] dispatched fetch_song_artwork + fingerprint_single_song + prefetch_song_lyrics for song %s",
             song_id,
@@ -201,17 +207,32 @@ def process_audio_job(self, job_id, engine_type="three_track"):
             vocals_dispatched = True
             _dispatch_vocals_ready_tasks(song_id, vocals_path, job.title, job.artist)
 
+        # A song that can already be sung keeps its stems until all the new
+        # ones are made, so cancelling leaves it as it was. Its lyrics wait
+        # for that too; a new song's start as soon as the vocals are there.
+        delete_unfinished_reprocess(song_id)
+        replacing = _song_is_playable(song_id)
+        stems_dir = song_dir / REPROCESS_DIR_NAME if replacing else song_dir
+        stems_dir.mkdir(parents=True, exist_ok=True)
+
         with track_gpu_memory("separation", song_id):
             success, final_engine_type = run_separation_with_fallback(
                 engine_type=engine_type,
                 input_path=filepath,
-                song_dir=song_dir,
+                song_dir=stems_dir,
                 status_callback=lambda msg: update_progress(20, msg),
                 stop_event=stop_event,
-                on_vocals_ready=on_vocals_ready,
+                on_vocals_ready=None if replacing else on_vocals_ready,
             )
         if not success:
             raise AudioProcessingError("Audio separation failed")
+        if replacing:
+            if missing := missing_stems(stems_dir):
+                raise AudioProcessingError(
+                    f"Audio separation left no {', '.join(missing)}"
+                )
+            move_stems_into_place(stems_dir, song_dir)
+            delete_unfinished_reprocess(song_id)
 
         # Only three_track engines report the vocal stems early; the rest finish first.
         if not vocals_dispatched:
@@ -264,7 +285,7 @@ def process_audio_job(self, job_id, engine_type="three_track"):
 
     except Exception as e:
         if is_transient_processing_error(e) and self.request.retries < self.max_retries:
-            raise _schedule_transient_retry(self, job, job_repository, e)
+            _schedule_transient_retry(self, job, job_repository, e)
         error_message = str(e)[:2000]
         logger.error("Error processing job %s: %s", job_id, error_message)
         traceback.print_exc()
@@ -287,7 +308,7 @@ def process_audio_job(self, job_id, engine_type="three_track"):
         }
 
 
-@celery.task(bind=True, name="process_youtube_job", max_retries=3)
+@task_queue.task(bind=True, name="process_youtube_job", max_retries=3)
 def process_youtube_job(self, job_id, video_id, metadata, engine_type="three_track"):
     """Unified task for processing YouTube videos from start to finish."""
     logger.info(
@@ -322,6 +343,11 @@ def process_youtube_job(self, job_id, video_id, metadata, engine_type="three_tra
         job.completed_at = datetime.now()
         job_repository.update(job)
         return {"status": "error", "message": f"Song {song_id} not found"}
+
+    # Tried before (a full GPU, or the worker died), and its audio got here.
+    already_downloaded = job.step == JobStep.SEPARATE and (
+        self.request.retries > 0 or self.request.crashes > 0
+    )
 
     job.status = JobStatus.DOWNLOADING
     job.step = JobStep.DOWNLOAD
@@ -374,16 +400,6 @@ def process_youtube_job(self, job_id, video_id, metadata, engine_type="three_tra
             update_progress._last_saved_status = job.status
             update_progress._last_saved_step = job.step
 
-        if hasattr(self, "update_state"):
-            self.update_state(
-                state="PROGRESS",
-                meta={
-                    "job_id": job_id,
-                    "progress": progress,
-                    "status": job.status.value,
-                    "message": message,
-                },
-            )
         if progress % 25 == 0 or progress >= 95:
             logger.info("Job %s: %s%% - %s", job_id, progress, message)
 
@@ -403,14 +419,14 @@ def process_youtube_job(self, job_id, video_id, metadata, engine_type="three_tra
 
         original_file = song_dir / "original.mp3"
 
-        # A retry after a transient failure (usually a full GPU) keeps the
-        # audio it already downloaded. First attempts always download, so
-        # replace-youtube still fetches fresh audio.
-        if self.request.retries > 0 and original_file.exists():
+        # A second attempt keeps the audio the first one downloaded. First
+        # attempts always download, so replace-youtube still fetches fresh audio.
+        if already_downloaded and original_file.exists():
             update_progress(
                 12,
                 f"Reusing downloaded audio, preparing {engine_type} engine",
                 JobStatus.PROCESSING,
+                JobStep.SEPARATE,
             )
         else:
             update_progress(10, "Starting YouTube download")
@@ -430,7 +446,7 @@ def process_youtube_job(self, job_id, video_id, metadata, engine_type="three_tra
             )
 
             send_song_step("fingerprint", song_id, force=True)
-            celery.send_task("prefetch_song_lyrics", args=[song_id])
+            task_queue.send_task("prefetch_song_lyrics", args=[song_id])
             logger.debug(
                 "[PIPELINE] ~12%% — dispatched fingerprint_single_song for song %s",
                 song_id,
@@ -534,7 +550,7 @@ def process_youtube_job(self, job_id, video_id, metadata, engine_type="three_tra
 
     except Exception as e:
         if is_transient_processing_error(e) and self.request.retries < self.max_retries:
-            raise _schedule_transient_retry(self, job, job_repository, e)
+            _schedule_transient_retry(self, job, job_repository, e)
         error_message = str(e)[:2000]
         logger.error("Error processing YouTube job %s: %s", job_id, error_message)
         traceback.print_exc()

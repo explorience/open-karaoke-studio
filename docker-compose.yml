@@ -3,21 +3,6 @@
 # Development is done locally via: ./scripts/dev-tmux.sh
 
 services:
-  # Redis for Celery message broker
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
-      timeout: 2s
-      retries: 3
-      start_period: 1s
-    networks:
-      - karaoke-network
-
   # PostgreSQL database
   postgres:
     image: postgres:15-alpine
@@ -42,7 +27,7 @@ services:
 
   # FastAPI Backend API (unified API + WebSockets)
   api:
-    # One backend image for the API and Celery, built once per deploy
+    # One backend image for the API and the worker, built once per deploy
     image: open-karaoke-studio-backend
     build:
       context: ./backend
@@ -61,7 +46,6 @@ services:
       # First admin, created on startup only while no admin exists.
       - ADMIN_USERNAME=${ADMIN_USERNAME}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
-      - CELERY_BROKER_URL=redis://redis:6379/0
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-karaoke_user}:${POSTGRES_PASSWORD:-karaoke_pass}@postgres:5432/${POSTGRES_DB:-karaoke}
       - LIBRARY_DIR=/app/karaoke_library
       - CORS_ORIGINS=${CORS_ORIGINS}
@@ -78,26 +62,26 @@ services:
       retries: 5
       start_period: 10s
     depends_on:
-      redis:
-        condition: service_healthy
       postgres:
         condition: service_healthy
     networks:
       - karaoke-network
 
-  # Celery Worker for audio processing
-  celery:
+  # Background worker: downloads, separation, lyrics, enrichment
+  worker:
     # The image the api service builds
     image: open-karaoke-studio-backend
     pull_policy: never
     restart: unless-stopped
-    # A deploy stops the workers warm: each finishes the task it is running (a
-    # separation or an alignment, a minute or two at most; batch runs stop
-    # between songs) before the new container starts. Docker kills them only
-    # after this long, which would fail whatever song was mid-processing.
+    # A deploy stops the worker warm: each lane finishes the task it is running (a
+    # separation or an alignment, a minute or two at most; batch runs stop between
+    # songs) before the new container starts. Docker kills it only after this long,
+    # and then the new one starts whatever song was mid-processing over.
     stop_grace_period: 10m
-    # Three workers (audio, lyrics, enrichment), each in a restart loop; see the script
-    command: ./celery_workers.sh
+    # Passes the stop signal on and clears up after killed tasks
+    init: true
+    # Three lanes (audio, lyrics, enrichment), each kept running; see the module
+    command: python -m app.jobs.worker
     volumes:
       - ./karaoke_library:/app/karaoke_library
       - backend_logs:/app/backend/logs
@@ -109,18 +93,15 @@ services:
       - hf_cache:/root/.cache/huggingface
     environment:
       - TORCHINDUCTOR_CACHE_DIR=/root/.cache/torch/inductor
-      - CELERY_BROKER_URL=redis://redis:6379/0
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-karaoke_user}:${POSTGRES_PASSWORD:-karaoke_pass}@postgres:5432/${POSTGRES_DB:-karaoke}
       - LIBRARY_DIR=/app/karaoke_library
-      - CELERY_LOG_LEVEL=warning
+      - LOG_LEVEL=WARNING
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
       - OMP_NUM_THREADS=1
       - DISCOGS_TOKEN=${DISCOGS_TOKEN}
       - ACOUSTID_API_KEY=${ACOUSTID_API_KEY}
       - BRAVE_SEARCH_API_KEY=${BRAVE_SEARCH_API_KEY:-}
     depends_on:
-      redis:
-        condition: service_healthy
       postgres:
         condition: service_healthy
       api:
@@ -130,8 +111,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '${CELERY_CPU_LIMIT:-4}'
-          memory: ${CELERY_MEMORY_LIMIT:-12G}
+          cpus: '${WORKER_CPU_LIMIT:-4}'
+          memory: ${WORKER_MEMORY_LIMIT:-12G}
     networks:
       - karaoke-network
 
@@ -163,7 +144,6 @@ services:
         ipv4_address: ${KARAOKE_PROXY_IP:-172.30.250.10}
 
 volumes:
-  redis_data:
   postgres_data:
   backend_logs:
   torch_cache:
