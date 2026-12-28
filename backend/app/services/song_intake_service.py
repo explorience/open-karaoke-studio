@@ -268,7 +268,7 @@ def queue_uploaded_audio(
     The job starts at separation; returns its id.
     """
     from app.db.models import Job, JobStatus
-    from app.jobs.celery_app import celery
+    from app.jobs.task_queue import new_task_id, task_queue
     from app.repositories import JobRepository
 
     song_dir = FileService().get_song_directory(song_id)
@@ -289,12 +289,13 @@ def queue_uploaded_audio(
         artist=artist,
         engine_type=engine_type,
         created_at=datetime.now(timezone.utc),
+        task_id=new_task_id(),
     )
     job_repository.create(job)
 
-    task = celery.send_task("process_audio_job", args=[job.id, engine_type])
-    job.task_id = task.id
-    job_repository.update(job)
+    task_queue.send_task(
+        "process_audio_job", args=[job.id, engine_type], task_id=job.task_id
+    )
 
     logger.info("Queued uploaded audio for song %s, job %s", song_id, job.id)
     return job.id

@@ -1544,6 +1544,7 @@ def reprocess_song(
     from pathlib import Path
 
     from app.db.models import Job, JobStatus, JobStep
+    from app.jobs.task_queue import new_task_id, task_queue
     from app.repositories import JobRepository
 
     logger.info(
@@ -1595,20 +1596,16 @@ def reprocess_song(
             artist=db_song.artist,
             engine_type=request.engine_type,
             created_at=datetime.now(timezone.utc),
+            task_id=new_task_id(),
         )
         job_repository.create(job)
 
-        # 5. Queue Celery task
-        from app.jobs.celery_app import celery
-
-        task = celery.send_task(
+        # 5. Queue its task
+        task_queue.send_task(
             "process_audio_job",
             args=[job_id, request.engine_type],
+            task_id=job.task_id,
         )
-
-        # 6. Update job with task ID
-        job.task_id = task.id
-        job_repository.update(job)
 
         logger.info(
             f"Reprocess job {job_id} queued for song {song_id} with engine {request.engine_type}"
@@ -1732,7 +1729,7 @@ def _apply_picked_recording(
     score: Optional[float],
 ) -> None:
     """Set the title, artist and recording a person chose, and confirm them."""
-    from app.jobs.celery_app import celery
+    from app.jobs.task_queue import task_queue
 
     song_repo = SongRepository(db)
     song_repo.update(
@@ -1759,7 +1756,7 @@ def _apply_picked_recording(
 
     # The credits come from the recording a person chose: the enrichment
     # writes them (and the soundtrack show_name), overriding the lock.
-    celery.send_task(
+    task_queue.send_task(
         "enrich_song_artist_credits", args=[song_id], kwargs={"picked": True}
     )
 
@@ -1870,10 +1867,10 @@ def fingerprint_single_song_endpoint(
     """Dispatch an AcoustID fingerprint job for a single song."""
     if not SongRepository(db).fetch(song_id):
         raise HTTPException(status_code=404, detail="Song not found")
-    from app.jobs.celery_app import celery
+    from app.jobs.task_queue import task_queue
 
-    task = celery.send_task("fingerprint_single_song", args=[song_id])
-    return {"taskId": task.id, "status": "dispatched"}
+    task_id = task_queue.send_task("fingerprint_single_song", args=[song_id])
+    return {"taskId": task_id, "status": "dispatched"}
 
 
 @router.post(

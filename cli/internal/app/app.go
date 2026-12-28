@@ -25,7 +25,7 @@ type logLineMsg struct {
 type Model struct {
 	manager     *process.Manager
 	cfg         *config.Config
-	activeTab   int // 0=overview, 1-4=service logs (1=backend, 2=celery, 3=frontend, 4=docs)
+	activeTab   int // 0=overview, 1-4=service logs (1=backend, 2=worker, 3=frontend, 4=docs)
 	table       table.Model
 	viewports   [4]viewport.Model
 	autoScroll  [4]bool
@@ -45,7 +45,7 @@ type Model struct {
 func New(manager *process.Manager, cfg *config.Config) Model {
 	sourceIdx := map[process.Source]int{
 		process.SourceBackend:  0,
-		process.SourceCelery:   1,
+		process.SourceWorker:   1,
 		process.SourceFrontend: 2,
 		process.SourceDocs:     3,
 	}

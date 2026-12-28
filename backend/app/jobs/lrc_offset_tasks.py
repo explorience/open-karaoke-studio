@@ -7,11 +7,10 @@ Both listen to the lead + backing mix the aligner hears.
 """
 
 import json
+import logging
 import time
 from datetime import timedelta
 from typing import Any, Callable, Optional, TypeVar
-
-from celery.utils.log import get_task_logger
 
 from app.services.lrc_offset_layer import (
     APPLY_MIN_GAIN,
@@ -27,9 +26,9 @@ from app.services.lrc_offset_layer import (
 from app.services.processing_versions import LRC_OFFSET_VERSION, WORD_TIMING_VERSION
 from app.utils.clock import utc_now
 
-from .celery_app import celery
+from .task_queue import task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 # A full GPU (a song being separated, say) isn't the song's fault: wait and try
 # again a few times before counting it failed.
@@ -416,7 +415,7 @@ def check_lyrics_shift(song_id: str) -> str:
     return outcome
 
 
-@celery.task(
+@task_queue.task(
     bind=True, name="check_song_lyrics_shift", max_retries=SHIFT_CHECK_MAX_RETRIES
 )
 def check_song_lyrics_shift(self, song_id: str) -> dict:
@@ -457,6 +456,6 @@ def check_song_lyrics_shift(self, song_id: str) -> dict:
         outcome in {"made_way", "on_stage", "gpu_full"}
         and self.request.retries < self.max_retries
     ):
-        raise self.retry(countdown=countdown)
+        self.retry(countdown=countdown)
     queue_lyrics_heard_check(song_id)
     return {"status": outcome, "song_id": song_id}

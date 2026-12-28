@@ -1,20 +1,20 @@
 """Event bridge for translating job events into job status broadcasts."""
 
-from celery.utils.log import get_task_logger
+import logging
 
 from app.db.models import Job, JobStatus
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 _subscriptions_initialized = False
 
 
 def broadcast_job_event(job, was_created: bool = False):
     """Intentionally a no-op.
 
-    This runs in the Celery worker process, which has no WebSocket
+    This runs in a worker process, which has no WebSocket
     connections of its own — `app.ws.jobs.SessionConnectionManager` lives
     in the API process's memory, and there is no cross-process broadcast
-    mechanism (no Redis pub/sub) between them. The real WebSocket status
+    mechanism between them. The real WebSocket status
     updates come from `app.ws.jobs`, which is polled by the frontend
     (`useJobsWebSocket`'s periodic `requestJobsList`) and served from the
     API process's own job list. Do not wire this up expecting it to reach

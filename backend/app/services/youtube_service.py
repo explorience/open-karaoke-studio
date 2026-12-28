@@ -485,12 +485,14 @@ class YouTubeService(YouTubeServiceInterface):
             # Generate unique job ID
             job_id = str(uuid.uuid4())
 
-            # Create and save job to database FIRST, before queuing Celery task
+            # Create and save job to database FIRST, before queuing its task
             from app.db.models import Job, JobStatus, JobStep
+            from app.jobs.task_queue import new_task_id, task_queue
             from app.repositories import JobRepository
 
             job = Job(
                 id=job_id,
+                task_id=new_task_id(),
                 filename="original.mp3",
                 status=JobStatus.PENDING,
                 step=JobStep.DOWNLOAD,
@@ -515,10 +517,10 @@ class YouTubeService(YouTubeServiceInterface):
 
             logger.debug("Job %s successfully saved to database", job_id)
 
-            # Note: Thumbnail download is now handled by the Celery job to avoid
+            # Note: Thumbnail download is handled by the job to avoid
             # interfering with frontend stepper state due to database updates
 
-            # Queue the Celery task for both audio processing and thumbnail download
+            # Queue the task for both audio processing and thumbnail download
             metadata_dict = {
                 "artist": artist or "Unknown Artist",
                 "title": title or "Unknown Title",
@@ -530,22 +532,16 @@ class YouTubeService(YouTubeServiceInterface):
                 video_id,
             )
 
-            # Use Celery app directly to avoid circular import
-            from app.jobs.celery_app import celery
-
-            task = celery.send_task(
+            task_queue.send_task(
                 "process_youtube_job",
                 args=[job_id, video_id, metadata_dict, engine_type],
+                task_id=job.task_id,
             )
-
-            # Update job with task ID
-            job.task_id = task.id
-            job_repository.update(job)
 
             logger.info(
                 "Unified YouTube processing job %s queued successfully with task %s",
                 job_id,
-                task.id,
+                job.task_id,
             )
 
             return job_id

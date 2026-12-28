@@ -264,7 +264,7 @@ benchmark-only engines to `scripts/experiments/` if any are unused.
 
 **Location:** `backend/app/` throughout
 
-**Problem:** `commit()` is called from routes (36 calls), repositories (27), Celery jobs (12),
+**Problem:** `commit()` is called from routes (36 calls), repositories (27), background tasks (12),
 services (8) and the session WebSocket (1). `JobRepository`, `album_service` and
 `youtube_service` open their own sessions instead of using the caller's. When one action
 writes through two of these and the second fails, the first write is already committed.
@@ -272,7 +272,7 @@ writes through two of these and the second fails, the first write is already com
 **Impact:** LOW today — no known bug traced to it — but every new multi-step write can leave
 half its work saved.
 
-**Recommendation:** One rule: the route or Celery task that starts the work commits.
+**Recommendation:** One rule: the route or background task that starts the work commits.
 Repositories and services `flush()` and take the caller's session. Apply it file by file as
 code is touched, rather than in one sweep.
 
@@ -311,57 +311,34 @@ production. Rename the alias uses to the real names and delete the aliases.
 **Location:** `backend/app/api/health.py`
 
 **Problem:** `GET /api/health` sleeps 1 ms and returns `ok`, with a docstring comparing it to
-Flask. It touches neither Postgres nor Redis, so it says `ok` while the pool is exhausted or the
-broker is down: the two failures that have taken prod down.
+Flask. It doesn't touch Postgres, so it says `ok` while the pool is exhausted or the database is
+down.
 
 **Impact:** LOW — nothing alerts on it yet, but it can't be used to tell a stall from a healthy
 server.
 
 **Recommendation:** Run `SELECT 1` through the pool (in a thread, with a short timeout) and
-ping Redis. Return `503` with which one failed.
+return `503` when it fails.
 
 ---
 
-### 43. Cancelling a Running Job Doesn't Stop It
+### 43. A Job Save Overwrites the Whole Row
 
 **Severity:** 🟢 LOW
 
-**Location:** `backend/app/services/jobs_service.py` (`cancel_job`),
-`backend/app/jobs/audio_tasks.py`, `backend/app/repositories/job_repository.py`
+**Location:** `backend/app/repositories/job_repository.py`
 
-**Problem:** `cancel_job` revokes the Celery task with `terminate=True`, then marks the row
-`cancelled`. The workers run `--pool=threads` (`celery_workers.sh`), and the thread pool can't
-terminate a running task, so a job that has started carries on:
-
-1. The row says `cancelled`.
-2. The worker keeps separating on the GPU.
-3. Its next progress save (every 5%) writes its in-memory copy of the job back, `processing`
-   included.
-4. The song finishes as if nothing happened.
-
-`process_audio_job` and `process_youtube_job` each pass a `stop_event` to separation, but
-nothing ever sets it, so their `StopProcessingError` cleanup never runs. Revoking does still
-stop a job that hasn't started.
-
-The overwrite comes from how `JobRepository` saves:
-
-- every save copies every field of the row, so the last writer wins whatever the other side
-  changed;
-- every save also runs a SQLite-only `force_db_sync`, re-reads the row to "verify" the commit,
+**Problem:**
+- Every save copies every field of the row, so the last writer wins whatever the other side
+  changed.
+- Every save also runs a SQLite-only `force_db_sync`, re-reads the row to "verify" the commit,
   and publishes a job event nobody acts on.
 
-**Impact:** LOW today — no screen calls `POST /api/jobs/{id}/cancel`, so only a direct API
-call hits this. Fix it before a Cancel button is
-added: as things stand, the job would look cancelled while the GPU stays busy and the song still
-lands in the library.
+**Impact:** LOW — cancelling is the one place where two processes write the same job, and the
+worker settles that job again once its process is gone.
 
-**Recommendation:**
-- Have the worker's progress callback read the row's status and set `stop_event` when it is
-  `cancelled`. Separation already checks the event between stages.
-- Make status changes conditional (`UPDATE ... WHERE status NOT IN ('completed', 'failed',
-  'cancelled')`) and progress saves write only progress, so a finished state can't be undone.
-- Drop the sync call and the verification re-read. The event publishing is already set for
-  removal with the rest of the unused job event chain.
+**Recommendation:** Have progress saves write only progress, and make status changes conditional.
+Drop the sync call and the verification re-read.
 
 ---
 
@@ -369,7 +346,7 @@ lands in the library.
 
 | # | Item | How it was closed |
 |---|------|-------------------|
-| 1 | Celery job cancellation | `cancel_job()` revokes the Celery task before marking the job cancelled (`9d8368df4`). |
+| 1 | Job cancellation | `cancel_job()` takes a waiting task off the queue, and the worker kills the process of a running one. |
 | 2 | `print()` in WebSocket code | Replaced with `logging` (2026-03-06). |
 | 3 | `as any` in `useJobsSync.ts` | `job.song_id` is typed; no `as any` left in the frontend. |
 | 4 | Defensive `itunes_preview_url` migration | Won't fix: the existence check is in an already-applied migration and is harmless; editing applied migrations is riskier than leaving it. |

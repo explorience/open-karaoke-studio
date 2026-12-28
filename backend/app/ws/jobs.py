@@ -167,7 +167,7 @@ async def websocket_jobs_endpoint(
         logger.debug("Jobs client disconnected: %d", id(websocket))
 
 
-# Job broadcasting functions for Celery integration
+# Job broadcasting functions
 async def broadcast_job_update(manager: SessionConnectionManager, job: JobData):
     """Broadcast job update to all subscribed clients."""
     await manager.broadcast_to_room(
@@ -193,7 +193,7 @@ async def broadcast_job_failed(manager: SessionConnectionManager, job: JobData):
     """Broadcast job failure to all subscribed clients.
 
     NOTE: this has no production callers. Job failures happen inside the
-    Celery worker process, which cannot reach this API-process-only
+    worker process, which cannot reach this API-process-only
     `manager`. Failure state instead reaches clients via the periodic
     in-flight jobs list (see `get_current_jobs_list`) dropping the job and
     the frontend's `useJobsWebSocket` invalidating the song query.

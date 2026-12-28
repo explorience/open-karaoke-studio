@@ -66,12 +66,11 @@ class TestFingerprintSingleSong:
         song = _make_song()
         with (
             patch("app.api.songs.SongRepository") as MockRepo,
-            patch("app.jobs.celery_app.celery") as mock_celery,
+            patch("app.jobs.task_queue.task_queue") as mock_queue,
         ):
             MockRepo.return_value.fetch.return_value = song
-            mock_task = MagicMock()
-            mock_task.id = "task-abc"
-            mock_celery.send_task.return_value = mock_task
+            mock_task = "task-abc"
+            mock_queue.send_task.return_value = mock_task
 
             response = client.post("/api/songs/song-123/fingerprint")
 
@@ -187,15 +186,14 @@ class TestReplaceSongUpload:
             patch("app.api.songs.SongRepository") as MockRepo,
             patch("app.repositories.JobRepository") as MockJobRepo,
             patch("app.services.song_intake_service.FileService") as MockFS,
-            patch("app.jobs.celery_app.celery") as mock_celery,
+            patch("app.jobs.task_queue.task_queue") as mock_queue,
         ):
             MockRepo.return_value.fetch.return_value = song
             MockJobRepo.return_value.get_in_flight_jobs.return_value = []
             MockFS.return_value.get_song_directory.return_value = mock_song_dir
 
-            mock_task = MagicMock()
-            mock_task.id = "task-xyz"
-            mock_celery.send_task.return_value = mock_task
+            mock_task = "task-xyz"
+            mock_queue.send_task.return_value = mock_task
 
             response = client.post(
                 "/api/songs/song-123/replace-upload",

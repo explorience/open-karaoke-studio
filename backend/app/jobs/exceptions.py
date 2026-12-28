@@ -1,4 +1,4 @@
-"""Shared exception types for Celery job processing."""
+"""Shared exception types for job processing."""
 
 import re
 

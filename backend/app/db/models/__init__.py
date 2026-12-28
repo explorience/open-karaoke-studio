@@ -20,6 +20,7 @@ from .queue import KaraokeQueueItem
 from .session import KaraokeSession, SessionDevice, SessionPlaybackState
 from .song import DbSong
 from .song_artist import DbSongArtist
+from .task import QueuedTask, WorkerLane
 from .user import User
 from .youtube_account import YouTubeAccount
 
@@ -50,6 +51,8 @@ __all__ = [
     "SessionPlaybackState",
     "DbSong",
     "DbSongArtist",
+    "QueuedTask",
+    "WorkerLane",
     "User",
     "YouTubeAccount",
 ]

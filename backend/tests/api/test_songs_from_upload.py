@@ -9,7 +9,7 @@ from app.api.dependencies import get_current_user
 from app.db.database import SessionLocal
 from app.db.models import DbSong, JobStep
 from app.db.models.user import User
-from app.jobs.celery_app import celery
+from app.jobs.task_queue import task_queue
 from app.repositories import JobRepository
 from app.services.file_service import FileService
 
@@ -34,12 +34,6 @@ def as_user(fastapi_app):
     sign_in()
     yield sign_in
     fastapi_app.dependency_overrides.pop(get_current_user, None)
-
-
-@pytest.fixture(autouse=True)
-def task_id():
-    """The queued task's id; the global Celery mock's would be a MagicMock."""
-    celery.send_task.return_value.id = "task-1"
 
 
 @pytest.fixture
@@ -88,9 +82,10 @@ class TestAddSongFromUpload:
         assert job is not None
         assert job.song_id == song_id
         assert job.step == JobStep.SEPARATE
-        celery.send_task.assert_called_with(
-            "process_audio_job", args=[data["jobId"], "three_track"]
-        )
+        task = task_queue.claim(("audio",))
+        assert task is not None
+        assert (task.id, task.name) == (job.task_id, "process_audio_job")
+        assert task.args == [data["jobId"], "three_track"]
 
     def test_broadcasts_the_job_at_separation(self, client, as_user, broadcast):
         data = client.post("/api/songs/from-upload", data=FORM, files=_file()).json()

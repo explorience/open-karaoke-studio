@@ -53,13 +53,13 @@ class TestGetSongsByFingerprintStatus:
 
 class TestFingerprintSingleSong:
     def test_dispatches_task(self, client):
-        mock_task = Mock(id="task-abc")
+        mock_task = "task-abc"
         with (
             patch("app.api.songs.SongRepository") as mock_repo_cls,
-            patch("app.jobs.celery_app.celery") as mock_celery,
+            patch("app.jobs.task_queue.task_queue") as mock_queue,
         ):
             mock_repo_cls.return_value.fetch.return_value = make_mock_song()
-            mock_celery.send_task.return_value = mock_task
+            mock_queue.send_task.return_value = mock_task
             response = client.post(f"/api/songs/{SONG_ID}/fingerprint")
         assert response.status_code == 202
         data = response.json()
@@ -134,12 +134,12 @@ class TestReplaceSongUpload:
         mock_path = MagicMock()
         mock_path.__truediv__ = lambda self, other: mock_path
         mock_path.write_bytes = Mock()
-        mock_task = Mock(id="task-xyz")
+        mock_task = "task-xyz"
         with (
             patch("app.api.songs.SongRepository") as mock_repo_cls,
             patch("app.repositories.JobRepository") as mock_job_repo_cls,
             patch("app.api.songs.FileService") as mock_fs_cls,
-            patch("app.jobs.celery_app.celery") as mock_celery,
+            patch("app.jobs.task_queue.task_queue") as mock_queue,
         ):
             mock_repo_cls.return_value.fetch.return_value = make_mock_song()
             mock_repo_cls.return_value.update.return_value = None
@@ -147,7 +147,7 @@ class TestReplaceSongUpload:
             mock_job_repo_cls.return_value.create.return_value = None
             mock_job_repo_cls.return_value.update.return_value = None
             mock_fs_cls.return_value.get_song_directory.return_value = mock_path
-            mock_celery.send_task.return_value = mock_task
+            mock_queue.send_task.return_value = mock_task
             response = client.post(
                 f"/api/songs/{SONG_ID}/replace-upload",
                 files={"audio_file": ("test.mp3", b"audio data", "audio/mpeg")},

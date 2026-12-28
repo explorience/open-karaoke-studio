@@ -1,7 +1,7 @@
 """Tests for stopping batch runs between songs at worker shutdown, and resuming them.
 
 The duration backfill stands in for every song-by-song task: they share
-run.begin and run.each. Rows are real; librosa and Celery dispatch are mocked.
+run.begin and run.each. Rows are real; librosa and queuing tasks are mocked.
 """
 
 from datetime import timedelta
@@ -201,41 +201,19 @@ class TestSongThatKillsTheWorker:
         assert (run.done, run.failed, run.crashed_item_ids) == (5, 0, None)
 
 
-class TestWorkerStopping:
-    @pytest.fixture
-    def state(self):
-        from celery.worker import state
-
-        saved = (state.should_stop, state.should_terminate)
-        yield state
-        state.should_stop, state.should_terminate = saved
-
-    def test_not_stopping(self, state):
-        state.should_stop = state.should_terminate = None
-        assert worker_stopping() is False
-
-    def test_warm_shutdown_sets_exit_code_zero(self, state):
-        state.should_stop, state.should_terminate = 0, None
-        assert worker_stopping() is True
-
-    def test_cold_shutdown(self, state):
-        state.should_stop, state.should_terminate = None, True
-        assert worker_stopping() is True
-
-
 class TestResumeInterruptedRuns:
     @pytest.fixture
     def send_task(self):
         with (
-            patch("app.jobs.celery_app.celery.send_task") as send_task,
-            patch("app.jobs._batch_runs.uuid", return_value="task-new"),
+            patch("app.jobs.task_queue.task_queue.send_task") as send_task,
+            patch("app.jobs._batch_runs.new_task_id", return_value="task-new"),
         ):
             yield send_task
 
     def test_requeues_interrupted_and_orphaned_running_runs(self, send_task):
         interrupted = _new_run("loudness", "all", status="interrupted", done=3)
         orphaned = _new_run("singing_map", "missing", status="running")
-        _new_run("vocal_range", "all")  # Queued: its message is still in Redis.
+        _new_run("vocal_range", "all")  # Queued: its task is still waiting.
         _new_run("duration", "missing", status="done")
         _new_run(
             "lyrics_alignment",
@@ -256,7 +234,7 @@ class TestResumeInterruptedRuns:
         }
         for run_id in (interrupted, orphaned):
             run = _fetch_run(run_id)
-            assert (run.status, run.celery_task_id) == ("interrupted", "task-new")
+            assert (run.status, run.task_id) == ("interrupted", "task-new")
 
     def test_other_workers_resume_nothing(self, send_task):
         _new_run("loudness", "all", status="interrupted")

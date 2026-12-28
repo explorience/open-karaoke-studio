@@ -5,7 +5,7 @@ How to run Open Karaoke Studio from source and work on it. To just run it, see
 
 ## Setup
 
-**You need:** Python 3.13, Node.js 20+ with pnpm, Postgres, Redis, FFmpeg and tmux. A CUDA GPU is
+**You need:** Python 3.13, Node.js 20+ with pnpm, Postgres, FFmpeg and tmux. A CUDA GPU is
 optional but makes separation much faster.
 
 ```bash
@@ -20,7 +20,7 @@ pip install -r requirements-dev.txt -c requirements.lock
 alembic upgrade head
 cd ../frontend && pnpm install && cd ..
 
-./scripts/dev-tmux.sh   # API, frontend and Celery worker, one tmux pane each
+./scripts/dev-tmux.sh   # API, frontend and worker, one tmux pane each
 ```
 
 On its first start the API creates an admin from `ADMIN_USERNAME` and `ADMIN_PASSWORD` (at least
@@ -35,8 +35,7 @@ creates accounts and resets passwords by hand.
 | API | http://localhost:5123 |
 | API docs (Swagger) | http://localhost:5123/docs |
 
-The API and frontend reload when files change. The Celery worker doesn't: restart its pane after
-changing anything it runs.
+The API, frontend and worker reload when files change. The worker finishes the task it's on first.
 
 ## Tests and checks
 
@@ -95,7 +94,7 @@ pnpm run types:api
 | `backend/app/api/` | REST routers |
 | `backend/app/ws/` | The two WebSocket endpoints: `/ws/jobs` and `/ws/session/{session_id}` |
 | `backend/app/services/`, `repositories/` | Business logic and database access, including the separation engines |
-| `backend/app/jobs/` | Celery tasks: audio, lyrics, enrichment |
+| `backend/app/jobs/` | The task queue, the worker, and its tasks: audio, lyrics, enrichment |
 | `backend/alembic/versions/` | Database migrations |
 | `frontend/src/features/` | One folder per area: library, songs, lyrics, session, queue, player, stage, performance, admin, demo, tour |
 | `frontend/src/stores/`, `services/` | Zustand stores and the REST and WebSocket clients |

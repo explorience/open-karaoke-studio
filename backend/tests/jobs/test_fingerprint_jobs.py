@@ -1,4 +1,4 @@
-"""Tests for the fingerprint_single_song Celery task."""
+"""Tests for the fingerprint_single_song task."""
 
 from unittest.mock import Mock, patch
 
@@ -52,9 +52,9 @@ def acoustid_match():
 
 
 @pytest.fixture
-def mock_celery():
-    with patch("app.jobs.metadata_tasks.celery") as celery:
-        yield celery
+def mock_queue():
+    with patch("app.jobs.metadata_tasks.task_queue") as queue:
+        yield queue
 
 
 @pytest.fixture
@@ -71,7 +71,7 @@ def song(add_song):
     ],
 )
 def test_fingerprints_the_first_audio_file_it_finds(
-    library, song, acoustid_match, mock_celery, fetch_song, files, used
+    library, song, acoustid_match, mock_queue, fetch_song, files, used
 ):
     _add_audio(library, *files)
 
@@ -86,7 +86,7 @@ def test_fingerprints_the_first_audio_file_it_finds(
 
 
 def test_no_audio_marks_the_song_failed(
-    library, song, acoustid_match, mock_celery, fetch_song
+    library, song, acoustid_match, mock_queue, fetch_song
 ):
     result = fingerprint_single_song(SONG_ID)
 
@@ -95,7 +95,7 @@ def test_no_audio_marks_the_song_failed(
     acoustid_match.assert_not_called()
 
 
-def test_an_unexpected_error_is_swallowed(library, song, mock_celery, fetch_song):
+def test_an_unexpected_error_is_swallowed(library, song, mock_queue, fetch_song):
     _add_audio(library, "original.mp3")
 
     with patch(
@@ -106,15 +106,15 @@ def test_an_unexpected_error_is_swallowed(library, song, mock_celery, fetch_song
 
     assert result == {"status": "error", "song_id": SONG_ID}
     assert fetch_song(SONG_ID).acoustid_fingerprint_status == "not_checked"
-    mock_celery.send_task.assert_not_called()
+    mock_queue.send_task.assert_not_called()
 
 
-def test_a_link_sends_the_credits_step(library, song, acoustid_match, mock_celery):
+def test_a_link_sends_the_credits_step(library, song, acoustid_match, mock_queue):
     _add_audio(library, "original.mp3")
 
     fingerprint_single_song(SONG_ID)
 
-    mock_celery.send_task.assert_called_once_with(
+    mock_queue.send_task.assert_called_once_with(
         "enrich_song_artist_credits", args=[SONG_ID]
     )
 
@@ -137,7 +137,7 @@ def test_a_link_sends_the_credits_step(library, song, acoustid_match, mock_celer
     ],
 )
 def test_no_link_sends_no_credits_step(
-    library, song, acoustid_match, mock_celery, fetch_song, lookup, outcome
+    library, song, acoustid_match, mock_queue, fetch_song, lookup, outcome
 ):
     _add_audio(library, "original.mp3")
     acoustid_match.configure_mock(**lookup)
@@ -148,4 +148,4 @@ def test_no_link_sends_no_credits_step(
     saved = fetch_song(SONG_ID)
     assert saved.acoustid_fingerprint_status == outcome
     assert saved.musicbrainz_recording_id is None
-    mock_celery.send_task.assert_not_called()
+    mock_queue.send_task.assert_not_called()

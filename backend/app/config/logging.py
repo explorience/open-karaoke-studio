@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
+from concurrent_log_handler import ConcurrentRotatingFileHandler
+
 from app.config import get_config
 
 from .base import BaseConfig
@@ -51,17 +53,13 @@ if COLORLOG_AVAILABLE:
             dt = datetime.fromtimestamp(record.created, tz=self.timezone)
             return dt.strftime(datefmt or "%H:%M:%S")
 
-        # Set in a Celery worker, where every line is job work (see
-        # send_worker_logs_to_celery_file).
+        # Set in a worker process, where every line is job work (see
+        # send_worker_logs_to_worker_file).
         worker_process = False
 
         def format(self, record):
             name = record.name or ""
-            if (
-                self.worker_process
-                or name.startswith("celery")
-                or name.startswith("app.jobs")
-            ):
+            if self.worker_process or name.startswith("app.jobs"):
                 record.source_tag = "[JOB]"
             else:
                 record.source_tag = "[API]"
@@ -138,7 +136,7 @@ class LoggingConfig:
                     ),
                 },
             },
-            # The API and every Celery worker write these files at once (in prod
+            # The API and every worker process write these files at once (in prod
             # from two containers sharing the logs volume). A plain rotating
             # handler in each process rotates on its own and keeps writing to the
             # renamed file; this one locks so all of them rotate together.
@@ -159,15 +157,6 @@ class LoggingConfig:
                     "level": "INFO",
                     "formatter": "detailed",
                     "filename": str(self.log_dir / "app.log"),
-                    "maxBytes": 10485760,
-                    "backupCount": 5,
-                    "encoding": "utf8",
-                },
-                "file_celery": {
-                    "class": "concurrent_log_handler.ConcurrentRotatingFileHandler",
-                    "level": "INFO",
-                    "formatter": "detailed",
-                    "filename": str(self.log_dir / "celery.log"),
                     "maxBytes": 10485760,
                     "backupCount": 5,
                     "encoding": "utf8",
@@ -198,23 +187,6 @@ class LoggingConfig:
                     "handlers": [
                         "console",
                         "file_info",
-                    ],
-                    "propagate": False,
-                },
-                # Celery loggers
-                "celery": {
-                    "level": "INFO",
-                    "handlers": [
-                        "console",
-                        "file_celery",
-                    ],
-                    "propagate": False,
-                },
-                "celery.task": {
-                    "level": "INFO",
-                    "handlers": [
-                        "console",
-                        "file_celery",
                     ],
                     "propagate": False,
                 },
@@ -301,28 +273,6 @@ class LoggingConfig:
 
         return log_config
 
-    def configure_celery_logging(self) -> dict[str, Any]:
-        """Configure Celery-specific logging"""
-        # Set timezone for Celery logging
-        os.environ.setdefault("TZ", self.timezone)
-
-        return {
-            "task_always_eager": False,
-            "worker_log_format": (
-                "%(asctime)s [JOB] %(levelname)-8s %(name)s - %(message)s"
-            ),
-            "worker_task_log_format": (
-                "%(asctime)s [JOB] %(levelname)-8s %(task_name)s[%(task_id)s] - %(message)s"
-            ),
-            "worker_log_color": False,  # Disable color in files
-            "worker_redirect_stdouts": True,
-            "worker_redirect_stdouts_level": "INFO",
-            "task_track_started": True,
-            "task_send_sent_event": True,
-            "worker_send_task_events": True,
-            "worker_hijack_root_logger": False,  # Don't override our config
-        }
-
 
 # Module-level variable to track logging initialization
 _logging_initialized = False
@@ -358,8 +308,8 @@ def setup_logging(config: BaseConfig):
     return logging_config
 
 
-def send_worker_logs_to_celery_file() -> None:
-    """Make a Celery worker write all of its logs to celery.log.
+def send_worker_logs_to_worker_file() -> None:
+    """Make a worker process write all of its logs to worker.log.
 
     A job logs through its own module and through every service it calls
     (separation engines, lyrics, MusicBrainz), and those use ``app.*`` loggers
@@ -368,20 +318,24 @@ def send_worker_logs_to_celery_file() -> None:
     calls this and keeps writing app.log.
     """
     # dictConfig names each handler after its key in the "handlers" section.
-    handlers = {
-        handler.name: handler
-        for name in ("", "app", "celery")
-        for handler in logging.getLogger(name).handlers
-    }
+    handlers = {handler.name: handler for handler in logging.getLogger().handlers}
     app_file = handlers.get("file_info")
-    celery_file = handlers.get("file_celery")
-    if app_file is None or celery_file is None:
+    if not isinstance(app_file, ConcurrentRotatingFileHandler):
         return
+    worker_file = ConcurrentRotatingFileHandler(
+        str(Path(app_file.baseFilename).with_name("worker.log")),
+        maxBytes=app_file.maxBytes,
+        backupCount=app_file.backupCount,
+        encoding=app_file.encoding,
+    )
+    worker_file.name = "file_worker"
+    worker_file.setLevel(app_file.level)
+    worker_file.setFormatter(app_file.formatter)
     for name in ("", "app"):
         logger = logging.getLogger(name)
         if app_file in logger.handlers:
             logger.removeHandler(app_file)
-            logger.addHandler(celery_file)
+            logger.addHandler(worker_file)
     app_file.close()
 
     console = handlers.get("console")

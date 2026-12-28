@@ -407,7 +407,7 @@ handlers can broadcast):
 
 `/ws/jobs`'s message flow, and why it is polling and not push, are covered in
 [ingestion-pipeline.md § How progress actually reaches the UI](ingestion-pipeline.md#how-progress-actually-reaches-the-ui).
-Briefly: Celery workers run in another process and have no way into this manager. That doc is the
+Briefly: the background worker runs in another process and has no way into this manager. That doc is the
 authority on it; nothing here contradicts it.
 
 **Ownership without the code.** Because every session's members share `/ws/jobs`, a job can't say which session
@@ -839,7 +839,7 @@ When the host ends the night, `endSession()` fires `POST /api/sessions/{id}/play
 `SessionEndModal` polls `GET` every 3 s
 ([session_playlist.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/session_playlist.py),
 [useSessionPlaylist.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/session/hooks/useSessionPlaylist.ts)). The
-backend runs a FastAPI `BackgroundTask`, not Celery. It collects the `video_id` of every
+backend runs a FastAPI `BackgroundTask`, not a worker task. It collects the `video_id` of every
 finished `performance_history` row for the session in order, creates a YouTube Music playlist named
 "Karaoke Night — {date}", and keeps its state in a `Job` row with id `playlist-{session_id}`
 (status JSON in `status_message`). It's idempotent per session: a second POST returns the existing

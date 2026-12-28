@@ -2,7 +2,7 @@
 
 Endpoints behind the admin dashboard's **Overview**, **Background jobs**, **Failed songs**, **YouTube account**, **Compare breaks**, **Compare word timing** and **Check vocal range** pages. All of them are **admin only**.
 
-A batch job works through the whole library one song (or artist, or album) at a time on the `enrichment` Celery queue. Every run is recorded in the `batch_runs` table: the API creates the row as `queued` when a run is requested, and the task moves it to `running`, counts `done` / `failed` after each song, and closes it. `crashed` lists the ids among `failed` that the worker died on; the resumed run skipped them. A run whose worker stops partway is `interrupted` and carries on from where it got to when the enrichment worker starts again (see [Ingestion pipeline](../domains/ingestion-pipeline.md#when-a-worker-stops)). A run can also be paused and resumed by hand, to free the GPU ([Pause a Run](#pause-a-run)).
+A batch job works through the whole library one song (or artist, or album) at a time on the `enrichment` queue. Every run is recorded in the `batch_runs` table: the API creates the row as `queued` when a run is requested, and the task moves it to `running`, counts `done` / `failed` after each song, and closes it. `crashed` lists the ids among `failed` that the worker died on; the resumed run skipped them. A run whose worker stops partway is `interrupted` and carries on from where it got to when the worker starts again (see [Ingestion pipeline](../domains/ingestion-pipeline.md#when-a-worker-stops)). A run can also be paused and resumed by hand, to free the GPU ([Pause a Run](#pause-a-run)).
 
 | Kind | What it does | Modes |
 |------|--------------|-------|
@@ -123,7 +123,7 @@ Runs of every job, newest first, as `{ "runs": [...] }`. `limit` is 1–100.
 POST /api/admin/jobs/{kind}/run?mode=missing
 ```
 
-Returns `202` with `{ "run": {...} }`. Errors: `404` unknown kind, `400` a mode the job doesn't have, `409` the job already has a queued or running run, `503` the Celery broker can't be reached (the run is recorded as failed).
+Returns `202` with `{ "run": {...} }`. Errors: `404` unknown kind, `400` a mode the job doesn't have, `409` the job already has a queued or running run, `503` the task couldn't be queued (the run is recorded as failed).
 
 ### Run Report
 
@@ -139,7 +139,7 @@ The report a run saved, as `{ "run": {...}, "report": {...} }`; `404` if it has 
 POST /api/admin/jobs/runs/{run_id}/cancel
 ```
 
-Marks an active run `cancelled` and revokes its task. A queued task never starts; a running one stops before its next song; an interrupted one doesn't resume. A lyrics alignment run that is waiting on its songs takes the ones still queued off the queue; the one aligning now finishes, and a song someone has since asked for by hand is left alone. `409` if the run already finished. A paused run can be stopped too.
+Marks an active run `cancelled` and takes its task off the queue. A queued task never starts; a running one stops before its next song; an interrupted one doesn't resume. A lyrics alignment run that is waiting on its songs takes the ones still queued off the queue; the one aligning now finishes, and a song someone has since asked for by hand is left alone. `409` if the run already finished. A paused run can be stopped too.
 
 ### Pause a Run
 
@@ -148,7 +148,7 @@ POST /api/admin/jobs/runs/{run_id}/pause
 POST /api/admin/jobs/runs/{run_id}/resume
 ```
 
-Pause stops an active run without ending it, to free the GPU. A `running` run becomes `pausing`: its task finishes the song it's on, marks the run `paused` and gives back the GPU memory it used (the worker keeps its CUDA context, a few hundred MB). A `queued` or `interrupted` run is `paused` straight away and its task, if any, revoked. A lyrics alignment run waiting on its songs takes the ones still queued off the queue (kept in its `report` as `pausedSongIds`), is `paused` straight away, and asks the lyrics worker to give back its GPU memory after the song it's aligning. One still queuing its songs reads `pausing` until it has queued the last, then does the same. A song someone has since asked for by hand stays queued. A paused run stays paused across worker restarts. `409` for a job with `canPause: false`.
+Pause stops an active run without ending it, to free the GPU. A `running` run becomes `pausing`: its task finishes the song it's on, marks the run `paused` and gives back the GPU memory it used (the worker keeps its CUDA context, a few hundred MB). A `queued` or `interrupted` run is `paused` straight away and its task, if any, taken off the queue. A lyrics alignment run waiting on its songs takes the ones still queued off the queue (kept in its `report` as `pausedSongIds`), is `paused` straight away, and asks the lyrics worker to give back its GPU memory after the song it's aligning. One still queuing its songs reads `pausing` until it has queued the last, then does the same. A song someone has since asked for by hand stays queued. A paused run stays paused across worker restarts. `409` for a job with `canPause: false`.
 
 Resume carries a paused run on from where it stopped: its task is queued again (`queued`), or an alignment run's paused songs are queued again, in the order they were waiting in, under the same job ids (`running`). If they can't all be queued the run stays `paused` with every song kept, and the reply is `503`. Resuming a `pausing` run before it stopped just marks it `running`, and its task carries on. Both return `{ "run": {...} }`; `409` if the run already finished (pause) or isn't paused (resume).
 
@@ -158,21 +158,20 @@ Resume carries a paused run on from where it stopped: its task is queued again (
 GET /api/admin/workers
 ```
 
-Asks the Celery workers which queues they serve (1 second timeout).
+Which of the worker's lanes are running, as the worker last reported. It reports every 5 seconds.
 
 ```json
 {
-  "brokerReachable": true,
-  "workers": ["audio@box", "enrichment@box"],
+  "workers": ["audio", "lyrics", "enrichment"],
   "queues": [
-    { "queue": "audio", "workers": ["audio@box"] },
-    { "queue": "enrichment", "workers": ["enrichment@box"] },
-    { "queue": "lyrics", "workers": [] }
+    { "queue": "audio", "workers": ["audio"] },
+    { "queue": "lyrics", "workers": ["lyrics"] },
+    { "queue": "enrichment", "workers": ["enrichment"] }
   ]
 }
 ```
 
-A queue with no workers means its jobs wait until one starts.
+A queue with no workers means its jobs wait until the worker starts.
 
 ### Failed Songs
 

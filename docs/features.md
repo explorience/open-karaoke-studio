@@ -974,7 +974,7 @@ How it works: [Ingestion & Processing Pipeline](/domains/ingestion-pipeline).
 - [AdminJobsPage.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/admin/AdminJobsPage.tsx) - Background jobs
 
 **Known Limitations:**
-- No live progress push: the Celery worker can't reach the WebSocket, so the client polls
+- No live progress push: the worker can't reach the WebSocket, so the client polls
 - A cancel endpoint exists (`POST /api/jobs/{id}/cancel`) but no UI calls it. A cancelled song
   stays in the library as a failed entry
 
@@ -1049,7 +1049,7 @@ why it's still waiting.
 **Status:** ✅ Working
 
 **Key Files:**
-- [jobs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/jobs.py) - Celery tasks
+- [jobs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/jobs.py) - Background tasks
 - [audio.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/audio.py) - Analysis functions (vocal range, loudness)
 - [separation_engines/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/backend/app/services/separation_engines) - Per-engine separation logic
 - [youtube_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/youtube_service.py) - YouTube download

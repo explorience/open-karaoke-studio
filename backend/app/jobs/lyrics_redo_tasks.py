@@ -8,10 +8,9 @@ lines people fixed are carried over. Without a new transcript nothing changes.
 """
 
 import json
+import logging
 from datetime import timedelta
 from typing import Any, Optional
-
-from celery.utils.log import get_task_logger
 
 from app.db.models import JobStatus
 from app.services.gpu_memory import (
@@ -29,9 +28,9 @@ from ._shared import (
     _update_lyrics_alignment_job,
     job_repository,
 )
-from .celery_app import celery
+from .task_queue import task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 # Outcomes a library run counts as failed.
 FAILED_OUTCOMES = {"error", "failed", "no_audio"}
@@ -280,7 +279,7 @@ def _people_said(song_id: str) -> Optional[tuple]:
         return _lyrics_run_token(session, song)[:2] if song is not None else None
 
 
-@celery.task(
+@task_queue.task(
     bind=True, name="redo_song_lyrics", max_retries=len(TRANSIENT_RETRY_DELAYS)
 )
 def redo_song_lyrics(self, song_id: str, background: bool = False) -> str:
@@ -315,7 +314,7 @@ def redo_song_lyrics(self, song_id: str, background: bool = False) -> str:
                 _retry_when_gpu_frees_up(self, song_id, exc)
                 return "failed"
             free_cached_gpu_memory()
-            raise self.retry(countdown=TRANSIENT_RETRY_DELAYS[0], exc=exc)
+            self.retry(countdown=TRANSIENT_RETRY_DELAYS[0], exc=exc)
         log_lyrics_event(song_id, "lyrics_redo_crashed", error=repr(exc))
         if not background:
             _complete_lyrics_alignment_job(

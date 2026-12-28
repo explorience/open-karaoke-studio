@@ -1,18 +1,17 @@
-"""Metadata and enrichment Celery tasks."""
+"""Metadata and enrichment tasks."""
 
+import logging
 from pathlib import Path
 from typing import Optional, cast
 
-from celery.utils.log import get_task_logger
-
 from app.services.audio import detect_loudness, detect_vocal_range
 
-from .celery_app import celery
+from .task_queue import task_queue
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
-@celery.task(name="fetch_song_artwork")
+@task_queue.task(name="fetch_song_artwork")
 def fetch_song_artwork(song_id: str) -> dict:
     """Find the song's album and cover, falling back to its YouTube thumbnail."""
     logger.info("[PIPELINE] fetch_song_artwork starting for song %s", song_id)
@@ -98,7 +97,7 @@ def detect_and_store_loudness(song_id: str) -> str:
     return "ok"
 
 
-@celery.task(name="detect_song_loudness")
+@task_queue.task(name="detect_song_loudness")
 def detect_song_loudness(song_id: str) -> dict:
     """Measure the separated stems' loudness and store the gain the player applies."""
     logger.info("[PIPELINE] detect_song_loudness starting for song %s", song_id)
@@ -139,7 +138,7 @@ def detect_and_store_singing_map(song_id: str) -> str:
     return "ok"
 
 
-@celery.task(name="detect_song_singing_map")
+@task_queue.task(name="detect_song_singing_map")
 def detect_song_singing_map(song_id: str) -> dict:
     """Measure when the separated lead and backing vocals are singing."""
     logger.info("[PIPELINE] detect_song_singing_map starting for song %s", song_id)
@@ -264,7 +263,7 @@ def _queue_vocal_range_if_ready(song_id: str) -> bool:
     return ready
 
 
-@celery.task(name="detect_song_vocal_range")
+@task_queue.task(name="detect_song_vocal_range")
 def detect_song_vocal_range(song_id: str) -> dict:
     """Measure the lead singer's range from vocals.mp3 and store it."""
     logger.info("[PIPELINE] detect_song_vocal_range starting for song %s", song_id)
@@ -301,7 +300,7 @@ def detect_and_store_album_art_video(song_id: str) -> str:
     return "album_art" if album_art else "own_picture"
 
 
-@celery.task(name="detect_song_album_art_video")
+@task_queue.task(name="detect_song_album_art_video")
 def detect_song_album_art_video(song_id: str) -> dict:
     """Mark whether the song's video is just its album cover over the audio."""
     try:
@@ -314,7 +313,7 @@ def detect_song_album_art_video(song_id: str) -> dict:
     return {"status": status, "song_id": song_id}
 
 
-@celery.task(name="update_song_step")
+@task_queue.task(name="update_song_step")
 def update_song_step(kind: str, song_id: str, force: bool = False) -> dict:
     """Run one batch job's per-song task for a song.
 
@@ -324,24 +323,20 @@ def update_song_step(kind: str, song_id: str, force: bool = False) -> dict:
     here means a step that finished while this one waited is done once.
     """
     from app.db.database import get_db_session
-    from app.jobs.song_steps import step_finished
     from app.services.batch_jobs import get_job, song_needs
 
-    try:
-        job = get_job(kind)
-        if job.song_task is None:
-            raise ValueError(f"{kind} has no per-song task")
-        if not force:
-            with get_db_session() as session:
-                if not song_needs(session, job, song_id):
-                    return {"status": "up_to_date", "kind": kind, "song_id": song_id}
-            logger.info("update_song_step: %s for queued song %s", kind, song_id)
-        return celery.tasks[job.song_task](song_id)
-    finally:
-        step_finished(kind, song_id)
+    job = get_job(kind)
+    if job.song_task is None:
+        raise ValueError(f"{kind} has no per-song task")
+    if not force:
+        with get_db_session() as session:
+            if not song_needs(session, job, song_id):
+                return {"status": "up_to_date", "kind": kind, "song_id": song_id}
+        logger.info("update_song_step: %s for queued song %s", kind, song_id)
+    return task_queue.tasks[job.song_task](song_id)
 
 
-@celery.task(name="fingerprint_single_song")
+@task_queue.task(name="fingerprint_single_song")
 def fingerprint_single_song(song_id: str) -> dict:
     """Fingerprint a single song via AcoustID."""
     from app.config import get_config
@@ -387,12 +382,12 @@ def fingerprint_single_song(song_id: str) -> dict:
             "[PIPELINE] fingerprint linked - dispatching enrich_song_artist_credits for song %s",
             song_id,
         )
-        celery.send_task("enrich_song_artist_credits", args=[song_id])
+        task_queue.send_task("enrich_song_artist_credits", args=[song_id])
 
     return {"status": outcome, "song_id": song_id}
 
 
-@celery.task(name="enrich_song_artist_credits")
+@task_queue.task(name="enrich_song_artist_credits")
 def enrich_song_artist_credits(song_id: str, picked: bool = False) -> dict:
     """Credit a song from its MusicBrainz recording, and set its show name.
 

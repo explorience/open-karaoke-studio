@@ -4,7 +4,7 @@ FastAPI Backend for Open Karaoke Studio
 This is the main FastAPI application that provides:
 - REST API endpoints for songs, jobs, sessions, and queue management
 - WebSocket endpoints for real-time communication
-- Integration with existing Celery infrastructure for audio processing
+- Background jobs for audio processing (app/jobs)
 
 CLEAN ARCHITECTURE: Only two WebSocket endpoints - jobs (global) and session (session-specific).
 All karaoke functionality (performance controls, queue, player state) handled through sessions.
@@ -13,11 +13,6 @@ All karaoke functionality (performance controls, queue, player state) handled th
 import logging
 import os
 from contextlib import asynccontextmanager
-
-from dotenv import load_dotenv
-
-# Load environment variables from .env file
-load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
 
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
